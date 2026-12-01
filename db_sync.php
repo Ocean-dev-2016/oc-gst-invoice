@@ -484,6 +484,16 @@ function runMigrationQuery($sql, $successMsg, $failMsg)
                 @mysqli_query($conn, "UPDATE `tbl_company` SET `gst_enabled_at` = COALESCE(NULLIF(`created_at`, '0000-00-00 00:00:00'), NOW()) WHERE `gst_applicable` = 1 AND `gst_enabled_at` IS NULL");
             }
 
+            if (!columnExists('tbl_company', 'pan_no')) {
+                runMigrationQuery(
+                    "ALTER TABLE `tbl_company` ADD COLUMN `pan_no` VARCHAR(20) NULL DEFAULT '' AFTER `gst_no`",
+                    "Added `pan_no` column to `tbl_company` table successfully.",
+                    "Failed to add `pan_no` column to `tbl_company`"
+                );
+            } else {
+                echo '<div class="log-item log-info">ℹ `tbl_company`.`pan_no` column already exists.</div>';
+            }
+
             // Add index on username/email/mobile if not exists for fast login & unique checks
             $indexCheck = mysqli_query($conn, "SHOW INDEX FROM `tbl_company` WHERE Key_name = 'idx_login_credentials'");
             if ($indexCheck && mysqli_num_rows($indexCheck) === 0) {
