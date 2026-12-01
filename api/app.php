@@ -1,4 +1,4 @@
-﻿<?php
+<?php
 
 require_once __DIR__ . '/../root/config.php';
 require_once __DIR__ . '/../includes/quotation-status.php';
@@ -7297,10 +7297,8 @@ if ($action === 'export-for-ca') {
 
         $itemPdfUrl = !empty($item['pdf_rel']) ? (rtrim(SITE_URL, '/') . '/' . ltrim($item['pdf_rel'], '/')) : '';
         if (!empty($item['pdf_disk']) && file_exists($item['pdf_disk'])) {
-            $zipEntryName = basename($item['pdf_disk']);
-            if ($partyStatusFilter === '') {
-                $zipEntryName = $item['party_status'] . '/' . $zipEntryName;
-            }
+            $folderInZip = ($item['party_status'] === 'Purchase') ? 'purchase' : 'sales';
+            $zipEntryName = $folderInZip . '/' . basename($item['pdf_disk']);
             $pdfFilesToZip[$item['pdf_disk']] = $zipEntryName;
         }
 
@@ -7362,11 +7360,7 @@ if ($action === 'export-for-ca') {
         'year'         => $filterYear > 0 ? $filterYear : null
     ];
 
-    // Generate consolidated CA GST Statement PDF
-    $pdfRelPath = generateCaExportPdfMpdf($company, $records, $summaryData, $filterData);
-    $fullPdfUrl = !empty($pdfRelPath) ? (rtrim(SITE_URL, '/') . '/' . ltrim($pdfRelPath, '/')) : '';
-
-    // Build ZIP archive containing all filtered invoice/purchase PDFs from uploads folder
+    // Build ZIP archive containing all filtered invoice/purchase PDFs (sales/ and purchase/ folders)
     $fullZipUrl = '';
     $addedToZipCount = 0;
     if (!empty($pdfFilesToZip) && class_exists('ZipArchive')) {
@@ -7414,6 +7408,8 @@ if ($action === 'export-for-ca') {
         'gst_applicable' => 1,
         'gst_enabled_at' => !empty($gstEnabledAt) ? $gstEnabledAt : null,
         'filters'        => $filterData,
+        'sales_count'    => $salesCount,
+        'purchase_count' => $purchaseCount,
         'zip_url'        => $fullZipUrl,
         'zip_file_count' => $addedToZipCount
     ]);
