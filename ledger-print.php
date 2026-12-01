@@ -28,6 +28,8 @@ $filter_end_date = trim($_GET['end_date'] ?? '');
 $openingBalance = floatval($party->opening_balance ?? 0);
 $openingType = $party->balance_type ?? 'Debit';
 $partyStatus = $party->party_status ?? 'Sales';
+$partyCompanyId = intval($party->company_id ?? 0);
+$compWhere = ($partyCompanyId > 0) ? " AND company_id='$partyCompanyId'" : "";
 
 // Set starting running balance
 if ($partyStatus === 'Purchase') {
@@ -44,7 +46,7 @@ if ($partyStatus === 'Purchase') {
     }
     $purchases = $ai_db->aiGetQueryObj("SELECT id, purchase_no AS ref_no, purchase_date AS tx_date, grand_total AS debit_or_credit 
         FROM tbl_purchase 
-        WHERE party_id='$party_id' AND status='active' $dateWhere");
+        WHERE party_id='$party_id' {$compWhere} AND status='active' $dateWhere");
 
     $payDateWhere = "";
     if (!empty($filter_start_date)) {
@@ -57,7 +59,7 @@ if ($partyStatus === 'Purchase') {
     }
     $payments = $ai_db->aiGetQueryObj("SELECT id, reference_no AS ref_no, payment_date AS tx_date, amount AS debit_or_credit, payment_mode, notes 
         FROM tbl_purchase_payments 
-        WHERE party_id='$party_id' $payDateWhere");
+        WHERE party_id='$party_id' {$compWhere} $payDateWhere");
 
     $rawList = [];
     foreach ($purchases as $pur) {
@@ -99,6 +101,8 @@ if ($partyStatus === 'Purchase') {
         $item['balance_type'] = ($running >= 0) ? 'Credit' : 'Debit';
         $transactions[] = $item;
     }
+    $closingBalance = abs($running);
+    $closingType = ($running >= 0) ? 'Credit' : 'Debit';
 } else {
     // Sales Party
     $currentSign = ($openingType === 'Debit') ? $openingBalance : -$openingBalance;
@@ -114,7 +118,7 @@ if ($partyStatus === 'Purchase') {
     }
     $invoices = $ai_db->aiGetQueryObj("SELECT id, invoice_no AS ref_no, invoice_date AS tx_date, grand_total AS amount 
         FROM tbl_invoice 
-        WHERE party_id='$party_id' AND status='active' $dateWhere");
+        WHERE party_id='$party_id' {$compWhere} AND status='active' $dateWhere");
 
     $payDateWhere = "";
     if (!empty($filter_start_date)) {
@@ -127,7 +131,7 @@ if ($partyStatus === 'Purchase') {
     }
     $payments = $ai_db->aiGetQueryObj("SELECT id, reference_no AS ref_no, payment_date AS tx_date, amount, payment_mode, notes 
         FROM tbl_invoice_payments 
-        WHERE party_id='$party_id' $payDateWhere");
+        WHERE party_id='$party_id' {$compWhere} $payDateWhere");
 
     $rawList = [];
     foreach ($invoices as $inv) {
@@ -169,6 +173,8 @@ if ($partyStatus === 'Purchase') {
         $item['balance_type'] = ($running >= 0) ? 'Debit' : 'Credit';
         $transactions[] = $item;
     }
+    $closingBalance = abs($running);
+    $closingType = ($running >= 0) ? 'Debit' : 'Credit';
 }
 ?>
 <!DOCTYPE html>
@@ -404,9 +410,9 @@ if ($partyStatus === 'Purchase') {
                     <div class="balance-label">Opening Balance</div>
                     <div class="balance-amount">₹<?= number_format($openingBalance, 2) ?> <span style="font-size:13px; color:#64748b;">(<?= htmlspecialchars($openingType) ?>)</span></div>
                     
-                    <div class="balance-label" style="margin-top: 10px;">Closing Outstanding</div>
-                    <div class="balance-amount" style="color: <?= (($party->outstanding_type ?? 'Debit') === 'Debit') ? '#dc2626' : '#16a34a' ?>;">
-                        ₹<?= number_format(floatval($party->outstanding ?? 0), 2) ?> <span style="font-size:13px;">(<?= htmlspecialchars($party->outstanding_type ?? 'Debit') ?>)</span>
+                    <div class="balance-label" style="margin-top: 10px;">Closing Balance</div>
+                    <div class="balance-amount" style="color: <?= ($closingType === 'Debit') ? '#dc2626' : '#16a34a' ?>;">
+                        ₹<?= number_format($closingBalance, 2) ?> <span style="font-size:13px;">(<?= htmlspecialchars($closingType) ?>)</span>
                     </div>
                 </div>
             </div>
@@ -473,7 +479,7 @@ if ($partyStatus === 'Purchase') {
                         <td class="text-end text-danger">₹<?= number_format($totDebit, 2) ?></td>
                         <td class="text-end text-success">₹<?= number_format($totCredit, 2) ?></td>
                         <td class="text-end" style="color: #0f172a;">
-                            Closing: ₹<?= number_format(floatval($party->outstanding ?? 0), 2) ?> (<?= htmlspecialchars($party->outstanding_type ?? 'Debit') ?>)
+                            Closing: ₹<?= number_format($closingBalance, 2) ?> (<?= htmlspecialchars($closingType) ?>)
                         </td>
                     </tr>
                 </tbody>

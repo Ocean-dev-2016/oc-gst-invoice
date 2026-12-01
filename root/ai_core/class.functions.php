@@ -643,10 +643,12 @@ function recalculatePartyOutstanding($partyId)
     if ($partyId <= 0) return false;
 
     // Get party opening balance, balance_type and party_status
-    $pRow = $ai_db->aiGetQueryObj("SELECT id, opening_balance, balance_type, party_status FROM tbl_party WHERE id='$partyId' LIMIT 1");
+    $pRow = $ai_db->aiGetQueryObj("SELECT id, company_id, opening_balance, balance_type, party_status FROM tbl_party WHERE id='$partyId' LIMIT 1");
     if (empty($pRow)) return false;
 
     $party = $pRow[0];
+    $partyCompanyId = intval($party->company_id ?? 0);
+    $compWhere = ($partyCompanyId > 0) ? " AND company_id='$partyCompanyId'" : "";
     $opBal = floatval($party->opening_balance ?? 0);
     $balType = $party->balance_type ?? 'Debit';
     $partyStatus = $party->party_status ?? 'Sales';
@@ -666,6 +668,7 @@ function recalculatePartyOutstanding($partyId)
                                             COALESCE(SUM(paid_amount), 0) AS total_paid_amt
                                           FROM tbl_purchase 
                                           WHERE party_id='$partyId' 
+                                            {$compWhere}
                                             AND status='active'");
         $totalPurAmt = !empty($purRow) ? floatval($purRow[0]->total_purchase_amt) : 0.00;
         $totalPaidAmt = !empty($purRow) ? floatval($purRow[0]->total_paid_amt) : 0.00;
@@ -691,6 +694,7 @@ function recalculatePartyOutstanding($partyId)
                                             COALESCE(SUM(paid_amount), 0) AS total_paid_amt
                                           FROM tbl_invoice 
                                           WHERE party_id='$partyId' 
+                                            {$compWhere}
                                             AND status='active'");
 
         $totalInvAmt = !empty($invRow) ? floatval($invRow[0]->total_invoice_amt) : 0.00;

@@ -45,6 +45,8 @@ if ($filter_party_id > 0) {
         $openingBalance = floatval($partyDetails->opening_balance ?? 0);
         $openingType = $partyDetails->balance_type ?? 'Debit';
         $partyStatus = $partyDetails->party_status ?? 'Sales';
+        $partyCompanyId = intval($partyDetails->company_id ?? 0);
+        $compWhere = ($partyCompanyId > 0) ? " AND company_id='$partyCompanyId'" : "";
 
         // Set starting running balance
         // Debit = (+), Credit = (-) in standardized signed arithmetic
@@ -72,7 +74,7 @@ if ($filter_party_id > 0) {
             $purchases = $ai_db->aiGetQueryObj("SELECT id, purchase_no AS ref_no, purchase_date AS tx_date, 
                 grand_total AS debit_or_credit, 'Purchase Bill' AS tx_type, 'purchase' AS doc_type 
                 FROM tbl_purchase 
-                WHERE party_id='$filter_party_id' AND status='active' $dateWhere");
+                WHERE party_id='$filter_party_id' {$compWhere} AND status='active' $dateWhere");
 
             // 2. Purchase Payments
             $payDateWhere = "";
@@ -87,7 +89,7 @@ if ($filter_party_id > 0) {
             $payments = $ai_db->aiGetQueryObj("SELECT id, reference_no AS ref_no, payment_date AS tx_date, 
                 amount AS debit_or_credit, payment_mode, 'payment' AS doc_type, notes 
                 FROM tbl_purchase_payments 
-                WHERE party_id='$filter_party_id' $payDateWhere");
+                WHERE party_id='$filter_party_id' {$compWhere} $payDateWhere");
 
             // Combine
             $rawList = [];
@@ -150,7 +152,7 @@ if ($filter_party_id > 0) {
             $invoices = $ai_db->aiGetQueryObj("SELECT id, invoice_no AS ref_no, invoice_date AS tx_date, 
                 grand_total AS amount, 'Invoice' AS tx_type 
                 FROM tbl_invoice 
-                WHERE party_id='$filter_party_id' AND status='active' $dateWhere");
+                WHERE party_id='$filter_party_id' {$compWhere} AND status='active' $dateWhere");
 
             // 2. Payments (Credit / payment received from customer)
             $payDateWhere = "";
@@ -165,7 +167,7 @@ if ($filter_party_id > 0) {
             $payments = $ai_db->aiGetQueryObj("SELECT id, reference_no AS ref_no, payment_date AS tx_date, 
                 amount, payment_mode, notes 
                 FROM tbl_invoice_payments 
-                WHERE party_id='$filter_party_id' $payDateWhere");
+                WHERE party_id='$filter_party_id' {$compWhere} $payDateWhere");
 
             $rawList = [];
             foreach ($invoices as $inv) {

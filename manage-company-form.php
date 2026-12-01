@@ -126,9 +126,11 @@ if ($mode === 'add' && ($_SERVER['REQUEST_METHOD'] === 'POST' || isset($_POST['b
 
             $pass_hash = !empty($password) ? md5($password) : '';
 
+            $gstEnabledVal = ($gst_applicable === 1) ? "NOW()" : "NULL";
             $add_qry = "INSERT INTO $table SET 
                 company_name='" . $company_name . "',
                 gst_applicable='" . $gst_applicable . "',
+                gst_enabled_at=" . $gstEnabledVal . ",
                 gst_no='" . $gst_no . "',
                 state_id='" . $state_id . "',
                 city_id='" . $city_id . "',
@@ -237,10 +239,22 @@ if ($mode === 'edit' && (isset($_POST['btn_submit']) || $_SERVER['REQUEST_METHOD
             $pass_sql = !empty($password) ? ", password='" . md5($password) . "'" : "";
 
             $invoice_template_id = intval($_POST['invoice_template_id'] ?? 1);
-    if ($invoice_template_id <= 0) $invoice_template_id = 1;
+            if ($invoice_template_id <= 0) $invoice_template_id = 1;
+
+            // Track exact time when gst_applicable transitions from 0 to 1
+            $prevCompRow = $ai_db->aiGetQueryObj("SELECT gst_applicable, gst_enabled_at FROM $table WHERE id='" . intval($id) . "' LIMIT 1");
+            $prevGstApp = !empty($prevCompRow) ? intval($prevCompRow[0]->gst_applicable ?? 0) : 0;
+            $prevGstAt  = !empty($prevCompRow) ? ($prevCompRow[0]->gst_enabled_at ?? null) : null;
+            if ($gst_applicable === 1) {
+                $gst_enabled_sql = ($prevGstApp !== 1 || empty($prevGstAt)) ? ", gst_enabled_at=NOW()" : "";
+            } else {
+                $gst_enabled_sql = ", gst_enabled_at=NULL";
+            }
+
             $edit_qry = "UPDATE $table SET 
                 company_name='" . $company_name . "',
-                gst_applicable='" . $gst_applicable . "',
+                gst_applicable='" . $gst_applicable . "'
+                $gst_enabled_sql,
                 gst_no='" . $gst_no . "',
                 state_id='" . $state_id . "',
                 city_id='" . $city_id . "',

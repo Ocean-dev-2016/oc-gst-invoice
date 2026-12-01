@@ -471,6 +471,19 @@ function runMigrationQuery($sql, $successMsg, $failMsg)
                 echo '<div class="log-item log-info">ℹ `tbl_company`.`gst_applicable` column already exists.</div>';
             }
 
+            if (!columnExists('tbl_company', 'gst_enabled_at')) {
+                runMigrationQuery(
+                    "ALTER TABLE `tbl_company` ADD COLUMN `gst_enabled_at` DATETIME NULL DEFAULT NULL AFTER `gst_applicable`",
+                    "Added `gst_enabled_at` column to `tbl_company` table successfully.",
+                    "Failed to add `gst_enabled_at` column to `tbl_company`"
+                );
+                // Backfill existing GST-enabled companies with their created_at timestamp
+                @mysqli_query($conn, "UPDATE `tbl_company` SET `gst_enabled_at` = COALESCE(NULLIF(`created_at`, '0000-00-00 00:00:00'), NOW()) WHERE `gst_applicable` = 1 AND `gst_enabled_at` IS NULL");
+            } else {
+                echo '<div class="log-item log-info">ℹ `tbl_company`.`gst_enabled_at` column already exists.</div>';
+                @mysqli_query($conn, "UPDATE `tbl_company` SET `gst_enabled_at` = COALESCE(NULLIF(`created_at`, '0000-00-00 00:00:00'), NOW()) WHERE `gst_applicable` = 1 AND `gst_enabled_at` IS NULL");
+            }
+
             // Add index on username/email/mobile if not exists for fast login & unique checks
             $indexCheck = mysqli_query($conn, "SHOW INDEX FROM `tbl_company` WHERE Key_name = 'idx_login_credentials'");
             if ($indexCheck && mysqli_num_rows($indexCheck) === 0) {
@@ -993,7 +1006,9 @@ function runMigrationQuery($sql, $successMsg, $failMsg)
         // 5. Ensure upload directories exist
         $uploadDirs = [
             __DIR__ . '/uploads/',
-            __DIR__ . '/uploads/company/'
+            __DIR__ . '/uploads/company/',
+            __DIR__ . '/uploads/ledger/',
+            __DIR__ . '/uploads/ca-export/'
         ];
         foreach ($uploadDirs as $dir) {
             if (!is_dir($dir)) {
