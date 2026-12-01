@@ -471,6 +471,7 @@ if ($action === 'profile') {
             'email'                => $company['email'] ?? '',
             'username'             => $company['username'] ?? '',
             'gst_no'               => $company['gst_no'] ?? '',
+            'pan_no'               => $company['pan_no'] ?? '',
             'state_id'             => (int)($company['state_id'] ?? 0),
             'state_name'           => $company['state_name'] ?? '',
             'city_id'              => (int)($company['city_id'] ?? 0),
@@ -493,6 +494,7 @@ if ($action === 'profile') {
         $username           = trim($input['username'] ?? ($company['username'] ?? ''));
         $gst_applicable     = isset($input['gst_applicable']) ? (int)$input['gst_applicable'] : (int)($company['gst_applicable'] ?? 0);
         $gst_no             = ($gst_applicable === 1) ? trim($input['gst_no'] ?? ($company['gst_no'] ?? '')) : '';
+        $pan_no             = strtoupper(trim($input['pan_no'] ?? ($company['pan_no'] ?? '')));
         $state_id           = isset($input['state_id']) ? (int)$input['state_id'] : (int)($company['state_id'] ?? 0);
         $city_id            = isset($input['city_id']) ? (int)$input['city_id'] : (int)($company['city_id'] ?? 0);
         $pincode            = trim($input['pincode'] ?? ($company['pincode'] ?? ''));
@@ -508,6 +510,10 @@ if ($action === 'profile') {
             } elseif (!preg_match('/^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z]{1}[1-9A-Z]{1}Z[0-9A-Z]{1}$/i', $gst_no)) {
                 apiResponse(400, 'Please enter a valid 15-digit GST Number (e.g. 24AAAAA0000A1Z5).');
             }
+        }
+
+        if ($pan_no !== '' && !preg_match('/^[A-Z]{5}[0-9]{4}[A-Z]{1}$/', $pan_no)) {
+            apiResponse(400, 'PAN Number must be valid 10-character alphanumeric (e.g. ABCDE1234F).');
         }
 
         if ($pincode !== '' && !preg_match('/^[0-9]{6}$/', $pincode)) {
@@ -532,6 +538,7 @@ if ($action === 'profile') {
         $safeEmail         = mysqli_real_escape_string($ai_conn, $email);
         $safeUname         = mysqli_real_escape_string($ai_conn, $username);
         $safeGst           = mysqli_real_escape_string($ai_conn, $gst_no);
+        $safePan           = mysqli_real_escape_string($ai_conn, $pan_no);
         $safePincode       = mysqli_real_escape_string($ai_conn, $pincode);
         $safeAddress       = mysqli_real_escape_string($ai_conn, $address);
 
@@ -673,6 +680,7 @@ if ($action === 'profile') {
                       email              = '{$safeEmail}',
                       username           = '{$safeUname}',
                       gst_no             = '{$safeGst}',
+                      pan_no             = '{$safePan}',
                       state_id           = {$state_id},
                       city_id            = {$city_id},
                       pincode            = '{$safePincode}',
@@ -701,6 +709,7 @@ if ($action === 'profile') {
             'email'                => $email,
             'username'             => $username,
             'gst_no'               => $gst_no,
+            'pan_no'               => $pan_no,
             'state_id'             => $state_id,
             'state_name'           => !empty($stateRow) ? $stateRow[0]->state_name : '',
             'city_id'              => $city_id,

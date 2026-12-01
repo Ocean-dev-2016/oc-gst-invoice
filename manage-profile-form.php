@@ -64,6 +64,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && (isset($_POST['btn_submit']) || iss
         $company_name = addslashes(trim($_POST['company_name'] ?? ''));
         $gst_applicable = isset($_POST['gst_applicable']) ? intval($_POST['gst_applicable']) : 0;
         $gst_no = ($gst_applicable === 1) ? addslashes(trim($_POST['gst_no'] ?? '')) : '';
+        $pan_no = addslashes(strtoupper(trim($_POST['pan_no'] ?? '')));
         $state_id = intval($_POST['state_id'] ?? 0);
         $city_id = intval($_POST['city_id'] ?? 0);
         $pincode = addslashes(trim($_POST['pincode'] ?? ''));
@@ -83,6 +84,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && (isset($_POST['btn_submit']) || iss
             $err_msg = "GST Number is required when GST is Applicable!";
         } elseif ($gst_applicable === 1 && !preg_match('/^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z]{1}[1-9A-Z]{1}Z[0-9A-Z]{1}$/i', $gst_no)) {
             $err_msg = "Please enter a valid 15-digit GST Number (e.g. 24AAAAA0000A1Z5)!";
+        } elseif (!empty($pan_no) && !preg_match('/^[A-Z]{5}[0-9]{4}[A-Z]{1}$/', $pan_no)) {
+            $err_msg = "PAN Number must be valid 10-character alphanumeric (e.g. ABCDE1234F)!";
         } elseif (!empty($pincode) && !preg_match('/^[0-9]{6}$/', $pincode)) {
             $err_msg = "Pincode must be exactly 6 digits!";
         } elseif (!empty($mobile_no) && !preg_match('/^[0-9]{10}$/', $mobile_no)) {
@@ -158,6 +161,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && (isset($_POST['btn_submit']) || iss
                     gst_applicable='" . $gst_applicable . "'
                     $gst_enabled_sql,
                     gst_no='" . $gst_no . "',
+                    pan_no='" . $pan_no . "',
                     state_id='" . $state_id . "',
                     city_id='" . $city_id . "',
                     pincode='" . $pincode . "',
@@ -490,6 +494,12 @@ if ($isCompany && $profileData) {
                                             <div class="col-md-4" id="gst_no_wrapper" style="<?= ($curr_gst_applicable === 1) ? '' : 'display: none;' ?>">
                                                 <label class="form-label">GST No <span class="text-danger">*</span></label>
                                                 <input type="text" name="gst_no" id="gst_no" class="form-control text-uppercase" placeholder="e.g. 24AAAAA0000A1Z5" value="<?= htmlspecialchars($_POST['gst_no'] ?? $profileData->gst_no ?? '') ?>" maxlength="15">
+                                            </div>
+
+                                            <!-- PAN No -->
+                                            <div class="col-md-4">
+                                                <label class="form-label">PAN No</label>
+                                                <input type="text" name="pan_no" id="pan_no" class="form-control text-uppercase" placeholder="e.g. ABCDE1234F" value="<?= htmlspecialchars($_POST['pan_no'] ?? $profileData->pan_no ?? '') ?>" maxlength="10" style="text-transform: uppercase;">
                                             </div>
 
                                             <!-- State (Select2) -->
@@ -983,6 +993,8 @@ if ($isCompany && $profileData) {
                     var companyName = $('input[name="company_name"]').val().trim();
                     var gstApplicable = $('#gst_applicable').val();
                     var gstNo = (gstApplicable === '1' || gstApplicable === 1) ? $('input[name="gst_no"]').val().trim() : '';
+                    var panNo = $('input[name="pan_no"]').val().trim().toUpperCase();
+                    $('input[name="pan_no"]').val(panNo);
                     var mobileNo = $('input[name="mobile_no"]').val().trim();
                     var pincode = $('input[name="pincode"]').val().trim();
                     var email = $('input[name="email"]').val().trim();
@@ -1018,6 +1030,13 @@ if ($isCompany && $profileData) {
                         e.preventDefault();
                         showToastError('GST Number is required when GST is Applicable!');
                         $('#gst_no').focus();
+                        return false;
+                    }
+
+                    if (panNo !== '' && !/^[A-Z]{5}[0-9]{4}[A-Z]{1}$/.test(panNo)) {
+                        e.preventDefault();
+                        showToastError('PAN Number must be valid 10-character alphanumeric (e.g. ABCDE1234F)!');
+                        $('#pan_no').focus();
                         return false;
                     }
 
