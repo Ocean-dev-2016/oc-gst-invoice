@@ -652,9 +652,22 @@ if ($action === 'profile') {
             }
         }
 
+        // Track exact time when gst_applicable transitions from 0 to 1
+        $prevGstApp = (int)($company['gst_applicable'] ?? 0);
+        $prevGstAt  = $company['gst_enabled_at'] ?? null;
+        $gstEnabledSql = "";
+        if ($gst_applicable === 1) {
+            if ($prevGstApp !== 1 || empty($prevGstAt)) {
+                $gstEnabledSql = ", gst_enabled_at = NOW()";
+            }
+        } else {
+            $gstEnabledSql = ", gst_enabled_at = NULL";
+        }
+
         $updateQry = "UPDATE tbl_company SET 
                       company_name       = '{$safeCompany}',
-                      gst_applicable     = {$gst_applicable},
+                      gst_applicable     = {$gst_applicable}
+                      {$gstEnabledSql},
                       owner_name         = '{$safeOwner}',
                       mobile_no          = '{$safeMobile}',
                       email              = '{$safeEmail}',
@@ -799,7 +812,18 @@ if ($action === 'customer-list') {
     }
 
     // Filter by Party Status / Type: 'Sales' (Customer) or 'Purchase' (Supplier/Vendor)
-    $filterPartyStatus = trim($input['party_status'] ?? ($input['type'] ?? ($_GET['party_status'] ?? ($_GET['type'] ?? ''))));
+    // Check party_status, type, or filter/sort_by if set to sales or purchase
+    $filterPartyStatus = trim((string)($input['party_status'] ?? $_GET['party_status'] ?? ''));
+    $generalFilter = strtolower(trim((string)($input['filter'] ?? $_GET['filter'] ?? '')));
+
+    if (empty($filterPartyStatus)) {
+        if (in_array($generalFilter, ['sales', 'customer', 'customers'], true)) {
+            $filterPartyStatus = 'Sales';
+        } elseif (in_array($generalFilter, ['purchase', 'vendor', 'supplier', 'suppliers'], true)) {
+            $filterPartyStatus = 'Purchase';
+        }
+    }
+
     $partyStatusCond = "";
     if (strcasecmp($filterPartyStatus, 'Sales') === 0) {
         $partyStatusCond = " AND p.party_status = 'Sales'";
@@ -814,7 +838,14 @@ if ($action === 'customer-list') {
         $searchCond = " AND (p.party_name LIKE '%{$safeSearch}%' OR p.mobile_no LIKE '%{$safeSearch}%' OR p.email LIKE '%{$safeSearch}%' OR p.gst_no LIKE '%{$safeSearch}%')";
     }
 
-    $orderBy = "ORDER BY p.id DESC";
+    // Sort Filter: latest (default), name (alphabetical A-Z or Z-A), oldest
+    $orderBy = "ORDER BY p.id DESC"; // Default: latest record
+
+    if (in_array($generalFilter, ['oldest'], true)) {
+        $orderBy = "ORDER BY p.id ASC";
+    } elseif (in_array($generalFilter, ['latest'], true)) {
+        $orderBy = "ORDER BY p.id DESC";
+    }
 
     list($page, $limit, $offset, $isPaginated) = getApiPaginationParams($input, 10);
 
@@ -1596,7 +1627,19 @@ if ($action === 'quotation-list') {
         $searchCond = " AND (q.quotation_no LIKE '%{$safeSearch}%' OR q.party_name LIKE '%{$safeSearch}%' OR q.gst_no LIKE '%{$safeSearch}%')";
     }
 
-    $orderBy = "ORDER BY q.id DESC";
+    // Sort Filter: latest (default), oldest, highest amt, lowest amt
+    $sortFilter = strtolower(trim((string)($input['filter'] ?? $_GET['filter'] ?? '')));
+    $orderBy = "ORDER BY q.id DESC"; // Default: latest
+
+    if (in_array($sortFilter, ['highest'], true)) {
+        $orderBy = "ORDER BY q.grand_total DESC, q.id DESC";
+    } elseif (in_array($sortFilter, ['lowest'], true)) {
+        $orderBy = "ORDER BY q.grand_total ASC, q.id ASC";
+    } elseif (in_array($sortFilter, ['oldest'], true)) {
+        $orderBy = "ORDER BY q.id ASC";
+    } elseif (in_array($sortFilter, ['latest'], true)) {
+        $orderBy = "ORDER BY q.id DESC";
+    }
 
     list($page, $limit, $offset, $isPaginated) = getApiPaginationParams($input, 10);
 
@@ -3374,7 +3417,19 @@ if ($action === 'invoice-list') {
         $searchCond = " AND (q.invoice_no LIKE '%{$safeSearch}%' OR q.party_name LIKE '%{$safeSearch}%' OR q.gst_no LIKE '%{$safeSearch}%')";
     }
 
-    $orderBy = "ORDER BY q.id DESC";
+    // Sort Filter: latest (default), oldest, highest amt, lowest amt
+    $sortFilter = strtolower(trim((string)($input['filter'] ?? $_GET['filter'])));
+    $orderBy = "ORDER BY q.id DESC"; // Default: latest
+
+    if (in_array($sortFilter, ['highest'], true)) {
+        $orderBy = "ORDER BY q.grand_total DESC, q.id DESC";
+    } elseif (in_array($sortFilter, ['lowest'], true)) {
+        $orderBy = "ORDER BY q.grand_total ASC, q.id ASC";
+    } elseif (in_array($sortFilter, ['oldest'], true)) {
+        $orderBy = "ORDER BY q.id ASC";
+    } elseif (in_array($sortFilter, ['latest'], true)) {
+        $orderBy = "ORDER BY q.id DESC";
+    }
 
     list($page, $limit, $offset, $isPaginated) = getApiPaginationParams($input, 10);
 
@@ -4826,7 +4881,19 @@ if ($action === 'purchase-list') {
         $searchCond = " AND (q.purchase_no LIKE '%{$safeSearch}%' OR q.party_name LIKE '%{$safeSearch}%' OR q.gst_no LIKE '%{$safeSearch}%')";
     }
 
-    $orderBy = "ORDER BY q.id DESC";
+    // Sort Filter: latest (default), oldest, highest amt, lowest amt
+    $sortFilter = strtolower(trim((string)($input['filter'] ?? $_GET['filter'] ?? '')));
+    $orderBy = "ORDER BY q.id DESC"; // Default: latest
+
+    if (in_array($sortFilter, ['highest'], true)) {
+        $orderBy = "ORDER BY q.grand_total DESC, q.id DESC";
+    } elseif (in_array($sortFilter, ['lowest'], true)) {
+        $orderBy = "ORDER BY q.grand_total ASC, q.id ASC";
+    } elseif (in_array($sortFilter, ['oldest'], true)) {
+        $orderBy = "ORDER BY q.id ASC";
+    } elseif (in_array($sortFilter, ['latest'], true)) {
+        $orderBy = "ORDER BY q.id DESC";
+    }
 
     list($page, $limit, $offset, $isPaginated) = getApiPaginationParams($input, 10);
 
@@ -6166,17 +6233,25 @@ if ($action === 'ledger') {
     $endDate = trim($input['end_date'] ?? ($_GET['end_date'] ?? ''));
 
     // Date filters sanitization
+    $sDate = '';
+    $eDate = '';
     $dateWhereInvoice = "";
     $dateWherePayment = "";
     $dateWherePurchase = "";
 
     if (!empty($startDate)) {
+        if (strtotime($startDate) === false) {
+            apiResponse(400, 'Invalid start_date format.');
+        }
         $sDate = date('Y-m-d', strtotime($startDate));
         $dateWhereInvoice .= " AND invoice_date >= '{$sDate}'";
         $dateWherePayment .= " AND payment_date >= '{$sDate}'";
         $dateWherePurchase .= " AND purchase_date >= '{$sDate}'";
     }
     if (!empty($endDate)) {
+        if (strtotime($endDate) === false) {
+            apiResponse(400, 'Invalid end_date format.');
+        }
         $eDate = date('Y-m-d', strtotime($endDate));
         $dateWhereInvoice .= " AND invoice_date <= '{$eDate}'";
         $dateWherePayment .= " AND payment_date <= '{$eDate}'";
@@ -6369,9 +6444,16 @@ if ($action === 'ledger') {
         $finalType = ($running >= 0) ? 'Debit' : 'Credit';
     }
 
-    $printUrl = rtrim(ADMIN_URL, '/') . '/ledger-print.php?party_id=' . $partyId;
-    if (!empty($startDate)) $printUrl .= '&start_date=' . urlencode($startDate);
-    if (!empty($endDate)) $printUrl .= '&end_date=' . urlencode($endDate);
+    require_once __DIR__ . '/../includes/server-pdf-generator.php';
+    $summaryForPdf = [
+        'total_transactions'   => count($transactions),
+        'total_debit'          => round($totalDebit, 2),
+        'total_credit'         => round($totalCredit, 2),
+        'closing_balance'      => round($finalBalance, 2),
+        'closing_balance_type' => $finalType
+    ];
+    $pdfRelPath = generateLedgerPdfMpdf($company, $party, $transactions, $summaryForPdf, $sDate, $eDate);
+    $fullPdfUrl = !empty($pdfRelPath) ? (rtrim(SITE_URL, '/') . '/' . ltrim($pdfRelPath, '/')) : '';
 
     apiResponse(200, 'Party ledger retrieved successfully.', [
         'company_id'      => $company_id,
@@ -6395,8 +6477,8 @@ if ($action === 'ledger') {
             'opening_balance_formatted' => '₹' . number_format($openingBalance, 2) . ' ' . ($openingType === 'Debit' ? 'Dr' : 'Cr')
         ],
         'date_filter'     => [
-            'start_date' => !empty($startDate) ? $startDate : null,
-            'end_date'   => !empty($endDate) ? $endDate : null
+            'start_date' => !empty($sDate) ? $sDate : null,
+            'end_date'   => !empty($eDate) ? $eDate : null
         ],
         'transactions'    => $transactions,
         'summary'         => [
@@ -6409,8 +6491,7 @@ if ($action === 'ledger') {
             'closing_balance_type'   => $finalType,
             'closing_balance_formatted' => '₹' . number_format($finalBalance, 2) . ' ' . ($finalType === 'Debit' ? 'Dr' : 'Cr')
         ],
-        'print_url'       => $printUrl,
-        'download_url'    => $printUrl . '&download=1'
+        'pdf_url'         => $fullPdfUrl
     ]);
 }
 
@@ -6423,9 +6504,38 @@ if ($action === 'dashboard') {
     $company = authenticateCompany($input);
     $company_id = (int)$company['id'];
 
+    // Unified Date Filter: start_date & end_date (Default: Current Month)
+    $startDateRaw = trim((string)($input['start_date'] ?? ($_GET['start_date'] ?? '')));
+    $endDateRaw   = trim((string)($input['end_date'] ?? ($_GET['end_date'] ?? '')));
 
-    // 1. Overall Summary / Metric Cards
-    // Total Sales & Payment Received
+    if ($startDateRaw !== '' && strtotime($startDateRaw) === false) {
+        apiResponse(400, 'Invalid start_date format.');
+    }
+    if ($endDateRaw !== '' && strtotime($endDateRaw) === false) {
+        apiResponse(400, 'Invalid end_date format.');
+    }
+
+    $isDefaultCurrentMonth = ($startDateRaw === '' && $endDateRaw === '');
+    if ($isDefaultCurrentMonth) {
+        $filterStartDate = date('Y-m-01');
+        $filterEndDate   = date('Y-m-t');
+    } else {
+        $filterStartDate = ($startDateRaw !== '') ? date('Y-m-d', strtotime($startDateRaw)) : '';
+        $filterEndDate   = ($endDateRaw !== '') ? date('Y-m-d', strtotime($endDateRaw)) : '';
+    }
+
+    $invDateCond = "";
+    $purDateCond = "";
+    if ($filterStartDate !== '') {
+        $invDateCond .= " AND invoice_date >= '{$filterStartDate}'";
+        $purDateCond .= " AND purchase_date >= '{$filterStartDate}'";
+    }
+    if ($filterEndDate !== '') {
+        $invDateCond .= " AND invoice_date <= '{$filterEndDate}'";
+        $purDateCond .= " AND purchase_date <= '{$filterEndDate}'";
+    }
+
+    // 1. Sales & Payment Summary (Filtered by start_date & end_date / Default: Current Month)
     $salesRow = $ai_db->aiGetQueryObj("SELECT 
         COALESCE(SUM(grand_total), 0) AS total_sales,
         COALESCE(SUM(paid_amount), 0) AS total_sales_received,
@@ -6433,14 +6543,16 @@ if ($action === 'dashboard') {
         COALESCE(SUM(sgst_amount), 0) AS total_sales_sgst,
         COUNT(id) AS total_invoices
         FROM tbl_invoice 
-        WHERE status = 'active' AND company_id = {$company_id}");
+        WHERE status = 'active' AND company_id = {$company_id} {$invDateCond}");
 
     $totalSales         = !empty($salesRow) ? floatval($salesRow[0]->total_sales) : 0.00;
     $totalSalesReceived = !empty($salesRow) ? floatval($salesRow[0]->total_sales_received) : 0.00;
     $totalSalesPending  = max(0, $totalSales - $totalSalesReceived);
     $totalInvoices      = !empty($salesRow) ? (int)$salesRow[0]->total_invoices : 0;
+    $sTotCgst           = !empty($salesRow) ? floatval($salesRow[0]->total_sales_cgst) : 0.00;
+    $sTotSgst           = !empty($salesRow) ? floatval($salesRow[0]->total_sales_sgst) : 0.00;
 
-    // Total Purchase & Payment Payable
+    // Total Purchase & Payment Payable (Filtered by start_date & end_date / Default: Current Month)
     $purRow = $ai_db->aiGetQueryObj("SELECT 
         COALESCE(SUM(grand_total), 0) AS total_purchase,
         COALESCE(SUM(paid_amount), 0) AS total_purchase_paid,
@@ -6448,12 +6560,14 @@ if ($action === 'dashboard') {
         COALESCE(SUM(sgst_amount), 0) AS total_pur_sgst,
         COUNT(id) AS total_purchases
         FROM tbl_purchase 
-        WHERE status = 'active' AND company_id = {$company_id}");
+        WHERE status = 'active' AND company_id = {$company_id} {$purDateCond}");
 
     $totalPurchase        = !empty($purRow) ? floatval($purRow[0]->total_purchase) : 0.00;
     $totalPurchasePaid    = !empty($purRow) ? floatval($purRow[0]->total_purchase_paid) : 0.00;
     $totalPurchasePayable = max(0, $totalPurchase - $totalPurchasePaid);
     $totalPurchases       = !empty($purRow) ? (int)$purRow[0]->total_purchases : 0;
+    $pTotCgst             = !empty($purRow) ? floatval($purRow[0]->total_pur_cgst) : 0.00;
+    $pTotSgst             = !empty($purRow) ? floatval($purRow[0]->total_pur_sgst) : 0.00;
 
     // 2. Customer Counts (Current Year customers for tbl_party of this company)
     $currentYear = date('Y');
@@ -6498,102 +6612,61 @@ if ($action === 'dashboard') {
     $restockNeededProducts = !empty($prodRow) ? (int)$prodRow[0]->restock_needed_products : 0;
     $totalStockQuantity    = !empty($prodRow) ? floatval($prodRow[0]->total_stock_quantity) : 0.00;
 
-    // 4. Sales & Purchase Outstanding Section (Filtered by sales/purchase dates or today's date by default)
-    $todayDate = date('Y-m-d');
-
-    // Sales specific date filter
-    $salesStartDateRaw = trim($input['sales_start_date'] ?? ($_GET['sales_start_date'] ?? ''));
-    $salesEndDateRaw   = trim($input['sales_end_date'] ?? ($_GET['sales_end_date'] ?? ''));
-
-    $filterSalesStartDate = !empty($salesStartDateRaw) ? date('Y-m-d', strtotime($salesStartDateRaw)) : $todayDate;
-    $filterSalesEndDate   = !empty($salesEndDateRaw) ? date('Y-m-d', strtotime($salesEndDateRaw)) : $todayDate;
-
-    // Purchase specific date filter
-    $purStartDateRaw = trim($input['purchase_start_date'] ?? ($_GET['purchase_start_date'] ?? ''));
-    $purEndDateRaw   = trim($input['purchase_end_date'] ?? ($_GET['purchase_end_date'] ?? ''));
-
-    $filterPurStartDate = !empty($purStartDateRaw) ? date('Y-m-d', strtotime($purStartDateRaw)) : $todayDate;
-    $filterPurEndDate   = !empty($purEndDateRaw) ? date('Y-m-d', strtotime($purEndDateRaw)) : $todayDate;
-
-    // Sales Outstanding query
-    $filteredInvRow = $ai_db->aiGetQueryObj("SELECT 
-        COALESCE(SUM(grand_total), 0) AS total_payment,
-        COALESCE(SUM(paid_amount), 0) AS total_received,
-        COALESCE(SUM(cgst_amount), 0) AS total_cgst,
-        COALESCE(SUM(sgst_amount), 0) AS total_sgst,
-        COUNT(id) AS total_invoices
-        FROM tbl_invoice 
-        WHERE status = 'active' AND company_id = {$company_id} 
-          AND invoice_date >= '{$filterSalesStartDate}' AND invoice_date <= '{$filterSalesEndDate}'");
-
-    $sTotPayment  = !empty($filteredInvRow) ? floatval($filteredInvRow[0]->total_payment) : 0.00;
-    $sTotReceived = !empty($filteredInvRow) ? floatval($filteredInvRow[0]->total_received) : 0.00;
-    $sTotPending  = max(0, $sTotPayment - $sTotReceived);
-    $sTotCgst     = !empty($filteredInvRow) ? floatval($filteredInvRow[0]->total_cgst) : 0.00;
-    $sTotSgst     = !empty($filteredInvRow) ? floatval($filteredInvRow[0]->total_sgst) : 0.00;
-
-    // Purchase Outstanding query
-    $filteredPurRow = $ai_db->aiGetQueryObj("SELECT 
-        COALESCE(SUM(grand_total), 0) AS total_payment,
-        COALESCE(SUM(paid_amount), 0) AS total_payable,
-        COALESCE(SUM(cgst_amount), 0) AS total_cgst,
-        COALESCE(SUM(sgst_amount), 0) AS total_sgst,
-        COUNT(id) AS total_purchases
-        FROM tbl_purchase 
-        WHERE status = 'active' AND company_id = {$company_id} 
-          AND purchase_date >= '{$filterPurStartDate}' AND purchase_date <= '{$filterPurEndDate}'");
-
-    $pTotPayment = !empty($filteredPurRow) ? floatval($filteredPurRow[0]->total_payment) : 0.00;
-    $pTotPayable = !empty($filteredPurRow) ? floatval($filteredPurRow[0]->total_payable) : 0.00;
-    $pTotPending = max(0, $pTotPayment - $pTotPayable);
-    $pTotCgst    = !empty($filteredPurRow) ? floatval($filteredPurRow[0]->total_cgst) : 0.00;
-    $pTotSgst    = !empty($filteredPurRow) ? floatval($filteredPurRow[0]->total_sgst) : 0.00;
+    // 4. Sales & Purchase Outstanding Section (Uses unified start_date & end_date filter)
+    $fromDateFormatted = ($filterStartDate !== '') ? date('d/m/Y', strtotime($filterStartDate)) : 'Beginning';
+    $toDateFormatted   = ($filterEndDate !== '') ? date('d/m/Y', strtotime($filterEndDate)) : 'Today';
+    $rangeText         = 'From Date :- ' . $fromDateFormatted . ' To Date :- ' . $toDateFormatted;
 
     $salesOutstanding = [
-        'title'                   => 'Sales Outstanding',
-        'sub_title'               => 'Customer Overview',
-        'from_date'               => $filterSalesStartDate,
-        'to_date'                 => $filterSalesEndDate,
-        'from_date_formatted'     => date('d/m/Y', strtotime($filterSalesStartDate)),
-        'to_date_formatted'       => date('d/m/Y', strtotime($filterSalesEndDate)),
-        'range_text'              => 'From Date :- ' . date('d/m/Y', strtotime($filterSalesStartDate)) . ' To Date :- ' . date('d/m/Y', strtotime($filterSalesEndDate)),
-        'total_amount'            => round($sTotPayment, 2),
-        'total_amount_formatted'  => '₹' . number_format($sTotPayment, 2),
-        'total_received'          => round($sTotReceived, 2),
-        'total_received_formatted' => '₹' . number_format($sTotReceived, 2),
-        'total_pending'           => round($sTotPending, 2),
-        'total_pending_formatted' => '₹' . number_format($sTotPending, 2),
-        'total_sgst'              => round($sTotSgst, 2),
-        'total_sgst_formatted'    => '₹' . number_format($sTotSgst, 2),
-        'total_cgst'              => round($sTotCgst, 2),
-        'total_cgst_formatted'    => '₹' . number_format($sTotCgst, 2),
-        'total_invoices'          => !empty($filteredInvRow) ? (int)$filteredInvRow[0]->total_invoices : 0
+        'title'                    => 'Sales Outstanding',
+        'sub_title'                => 'Customer Overview',
+        'from_date'                => $filterStartDate,
+        'to_date'                  => $filterEndDate,
+        'from_date_formatted'      => $fromDateFormatted,
+        'to_date_formatted'        => $toDateFormatted,
+        'range_text'               => $rangeText,
+        'total_amount'             => round($totalSales, 2),
+        'total_amount_formatted'   => '₹' . number_format($totalSales, 2),
+        'total_received'           => round($totalSalesReceived, 2),
+        'total_received_formatted' => '₹' . number_format($totalSalesReceived, 2),
+        'total_pending'            => round($totalSalesPending, 2),
+        'total_pending_formatted'  => '₹' . number_format($totalSalesPending, 2),
+        'total_sgst'               => round($sTotSgst, 2),
+        'total_sgst_formatted'     => '₹' . number_format($sTotSgst, 2),
+        'total_cgst'               => round($sTotCgst, 2),
+        'total_cgst_formatted'     => '₹' . number_format($sTotCgst, 2),
+        'total_invoices'           => $totalInvoices
     ];
 
     $purchaseOutstanding = [
         'title'                   => 'Purchase Outstanding',
         'sub_title'               => 'Supplier Overview',
-        'from_date'               => $filterPurStartDate,
-        'to_date'                 => $filterPurEndDate,
-        'from_date_formatted'     => date('d/m/Y', strtotime($filterPurStartDate)),
-        'to_date_formatted'       => date('d/m/Y', strtotime($filterPurEndDate)),
-        'range_text'              => 'From Date :- ' . date('d/m/Y', strtotime($filterPurStartDate)) . ' To Date :- ' . date('d/m/Y', strtotime($filterPurEndDate)),
-        'total_bill'              => round($pTotPayment, 2),
-        'total_bill_formatted'    => '₹' . number_format($pTotPayment, 2),
-        'total_payable'           => round($pTotPayable, 2),
-        'total_payable_formatted' => '₹' . number_format($pTotPayable, 2),
-        'total_pending'           => round($pTotPending, 2),
-        'total_pending_formatted' => '₹' . number_format($pTotPending, 2),
+        'from_date'               => $filterStartDate,
+        'to_date'                 => $filterEndDate,
+        'from_date_formatted'     => $fromDateFormatted,
+        'to_date_formatted'       => $toDateFormatted,
+        'range_text'              => $rangeText,
+        'total_bill'              => round($totalPurchase, 2),
+        'total_bill_formatted'    => '₹' . number_format($totalPurchase, 2),
+        'total_payable'           => round($totalPurchasePaid, 2),
+        'total_payable_formatted' => '₹' . number_format($totalPurchasePaid, 2),
+        'total_pending'           => round($totalPurchasePayable, 2),
+        'total_pending_formatted' => '₹' . number_format($totalPurchasePayable, 2),
         'total_sgst'              => round($pTotSgst, 2),
         'total_sgst_formatted'    => '₹' . number_format($pTotSgst, 2),
         'total_cgst'              => round($pTotCgst, 2),
         'total_cgst_formatted'    => '₹' . number_format($pTotCgst, 2),
-        'total_purchases'         => !empty($filteredPurRow) ? (int)$filteredPurRow[0]->total_purchases : 0
+        'total_purchases'         => $totalPurchases
     ];
 
     apiResponse(200, 'Dashboard data retrieved successfully.', [
         'company_id'   => $company_id,
         'company_name' => $company['company_name'] ?? '',
+        'date_filter'  => [
+            'start_date' => $filterStartDate !== '' ? $filterStartDate : null,
+            'end_date'   => $filterEndDate !== '' ? $filterEndDate : null,
+            'is_default_current_month' => $isDefaultCurrentMonth
+        ],
 
         // Metrics (Overview)
         'metrics' => [
@@ -6941,6 +7014,408 @@ if ($action === 'app-configuration') {
         'is_update_required'   => ($isUpdateRequired || $forceUpdate),
         'force_update'   => $forceUpdate,
         'app_update_url'       => $appUpdateUrl
+    ]);
+}
+
+if ($action === 'export-for-ca') {
+    if ($method !== 'GET' && $method !== 'POST') {
+        apiResponse(405, 'Method not allowed. Use GET or POST.');
+    }
+
+    $input = getApiInput();
+    $company = authenticateCompany($input);
+    $company_id = (int)$company['id'];
+
+    // Compulsory GST Check: Only allowed when company has gst_applicable = 1
+    if ((int)($company['gst_applicable'] ?? 0) !== 1) {
+        apiResponse(403, 'GST is not applicable for your company. Export for CA is only available for GST-registered companies.');
+    }
+
+    // 1. Party Status Filter: 'Sales', 'Purchase', or 'All'/empty (Both)
+    $rawPartyStatus = trim((string)($input['party_status'] ?? ($input['type'] ?? ($_GET['party_status'] ?? ($_GET['type'] ?? '')))));
+    $partyStatusFilter = '';
+    if (strcasecmp($rawPartyStatus, 'Sales') === 0 || strcasecmp($rawPartyStatus, 'Sale') === 0) {
+        $partyStatusFilter = 'Sales';
+    } elseif (strcasecmp($rawPartyStatus, 'Purchase') === 0) {
+        $partyStatusFilter = 'Purchase';
+    } elseif ($rawPartyStatus !== '' && strcasecmp($rawPartyStatus, 'All') !== 0 && strcasecmp($rawPartyStatus, 'Both') !== 0) {
+        apiResponse(400, "Invalid party_status. Allowed values: 'Sales', 'Purchase', or 'All'.");
+    }
+
+    // Optional Party ID filter
+    $partyId = (int)($input['party_id'] ?? ($_GET['party_id'] ?? 0));
+    $partyCond = ($partyId > 0) ? " AND q.party_id = {$partyId}" : "";
+
+    // 2. Date & Month/Year Filters
+    $exactDateRaw = trim((string)($input['date'] ?? ($_GET['date'] ?? '')));
+    $startDateRaw = trim((string)($input['start_date'] ?? ($_GET['start_date'] ?? '')));
+    $endDateRaw   = trim((string)($input['end_date'] ?? ($_GET['end_date'] ?? '')));
+    $monthRaw     = trim((string)($input['month'] ?? ($_GET['month'] ?? '')));
+    $yearRaw      = trim((string)($input['year'] ?? ($_GET['year'] ?? '')));
+
+    $exactDateYmd = '';
+    $sDate = '';
+    $eDate = '';
+    $filterMonth = 0;
+    $filterYear  = 0;
+
+    if ($exactDateRaw !== '') {
+        if (strtotime($exactDateRaw) === false) {
+            apiResponse(400, 'Invalid date format.');
+        }
+        $exactDateYmd = date('Y-m-d', strtotime($exactDateRaw));
+        $sDate = $exactDateYmd;
+        $eDate = $exactDateYmd;
+    } elseif ($startDateRaw !== '' || $endDateRaw !== '') {
+        if ($startDateRaw !== '') {
+            if (strtotime($startDateRaw) === false) {
+                apiResponse(400, 'Invalid start_date format.');
+            }
+            $sDate = date('Y-m-d', strtotime($startDateRaw));
+        }
+        if ($endDateRaw !== '') {
+            if (strtotime($endDateRaw) === false) {
+                apiResponse(400, 'Invalid end_date format.');
+            }
+            $eDate = date('Y-m-d', strtotime($endDateRaw));
+        }
+    } elseif ($monthRaw !== '' || $yearRaw !== '') {
+        if ($yearRaw !== '') {
+            $filterYear = (int)$yearRaw;
+            if ($filterYear < 1900 || $filterYear > 2100) {
+                apiResponse(400, 'Invalid year. Please provide a valid 4-digit year.');
+            }
+        }
+        if ($monthRaw !== '') {
+            if (is_numeric($monthRaw)) {
+                $filterMonth = (int)$monthRaw;
+            } else {
+                $tsMonth = strtotime("1 {$monthRaw} 2026");
+                $filterMonth = ($tsMonth !== false) ? (int)date('n', $tsMonth) : 0;
+            }
+            if ($filterMonth < 1 || $filterMonth > 12) {
+                apiResponse(400, 'Invalid month. Please provide month between 1 and 12 (or valid month name).');
+            }
+            if ($filterYear === 0) {
+                $filterYear = (int)date('Y');
+            }
+        }
+
+        if ($filterMonth > 0 && $filterYear > 0) {
+            $sDate = sprintf('%04d-%02d-01', $filterYear, $filterMonth);
+            $eDate = date('Y-m-t', strtotime($sDate));
+        } elseif ($filterYear > 0) {
+            $sDate = sprintf('%04d-01-01', $filterYear);
+            $eDate = sprintf('%04d-12-31', $filterYear);
+        }
+    }
+
+    $invDateWhere = "";
+    $purDateWhere = "";
+    if ($sDate !== '') {
+        $invDateWhere .= " AND q.invoice_date >= '{$sDate}'";
+        $purDateWhere .= " AND q.purchase_date >= '{$sDate}'";
+    }
+    if ($eDate !== '') {
+        $invDateWhere .= " AND q.invoice_date <= '{$eDate}'";
+        $purDateWhere .= " AND q.purchase_date <= '{$eDate}'";
+    }
+
+    // Only include invoices/purchases generated AFTER gst_applicable was enabled (gst_enabled_at)
+    $gstEnabledAt = trim((string)($company['gst_enabled_at'] ?? ''));
+    $gstSinceCond = "";
+    if ($gstEnabledAt !== '' && $gstEnabledAt !== '0000-00-00 00:00:00') {
+        $safeGstEnabledAt = mysqli_real_escape_string($ai_conn, $gstEnabledAt);
+        $gstSinceCond = " AND q.created_at >= '{$safeGstEnabledAt}'";
+    }
+
+    $rawList = [];
+    $salesCount = 0;
+    $purchaseCount = 0;
+    $salesGrand = 0.00;
+    $purchaseGrand = 0.00;
+
+    require_once __DIR__ . '/../includes/server-pdf-generator.php';
+
+    // Fetch Sales Invoices (when party_status is 'Sales' or All)
+    if ($partyStatusFilter === '' || $partyStatusFilter === 'Sales') {
+        $invQry = "SELECT q.id, q.party_id, COALESCE(NULLIF(q.party_name, ''), p.party_name, '') AS party_name,
+                          COALESCE(NULLIF(q.gst_no, ''), p.gst_no, '') AS party_gst_no,
+                          q.invoice_no AS voucher_no, q.invoice_date AS tx_date, q.gst_type,
+                          q.total_amount, q.cgst_amount, q.sgst_amount, q.igst_amount, q.tax_amount,
+                          q.grand_total, q.payment_status, q.pdf_url
+                   FROM tbl_invoice q
+                   LEFT JOIN tbl_party p ON q.party_id = p.id
+                   WHERE q.company_id = {$company_id} AND q.status = 'active' AND q.payment_status = 'Paid' {$gstSinceCond} {$partyCond} {$invDateWhere}
+                   ORDER BY q.invoice_date ASC, q.id ASC";
+        $invoices = $ai_db->aiGetQueryObj($invQry);
+        if (!empty($invoices)) {
+            foreach ($invoices as $inv) {
+                $docId = (int)$inv->id;
+                $voucherNo = $inv->voucher_no ?? ('INV-' . $docId);
+                $grand = floatval($inv->grand_total ?? 0);
+                $salesCount++;
+                $salesGrand += $grand;
+
+                // Resolve or generate individual invoice PDF in uploads/invoices/
+                $cleanInvSlug = preg_replace('/[^a-zA-Z0-9_]/', '_', $voucherNo);
+                $expectedRel = 'uploads/invoices/invoice_' . str_pad($docId, 2, '0', STR_PAD_LEFT) . '_' . $cleanInvSlug . '.pdf';
+                $pdfRel = !empty($inv->pdf_url) ? ltrim($inv->pdf_url, '/') : $expectedRel;
+                $diskPath = dirname(__DIR__) . '/' . $pdfRel;
+
+                if ((!file_exists($diskPath) || filesize($diskPath) < 500) && file_exists(dirname(__DIR__) . '/' . $expectedRel) && filesize(dirname(__DIR__) . '/' . $expectedRel) >= 500) {
+                    $pdfRel = $expectedRel;
+                    $diskPath = dirname(__DIR__) . '/' . $pdfRel;
+                }
+
+                if (!file_exists($diskPath) || filesize($diskPath) < 500) {
+                    $genPath = generateDocumentPdfServerSide($docId, 'invoice');
+                    if (!empty($genPath) && file_exists(dirname(__DIR__) . '/' . ltrim($genPath, '/'))) {
+                        $pdfRel = ltrim($genPath, '/');
+                        $diskPath = dirname(__DIR__) . '/' . $pdfRel;
+                    }
+                }
+
+                $rawList[] = [
+                    'id'             => $docId,
+                    'party_status'   => 'Sales',
+                    'party_id'       => (int)$inv->party_id,
+                    'party_name'     => $inv->party_name ?? '',
+                    'gst_no'         => $inv->party_gst_no ?? '',
+                    'voucher_no'     => $voucherNo,
+                    'date'           => $inv->tx_date ?? '',
+                    'gst_type'       => $inv->gst_type ?? 'with_gst',
+                    'taxable_amount' => floatval($inv->total_amount ?? 0),
+                    'cgst_amount'    => floatval($inv->cgst_amount ?? 0),
+                    'sgst_amount'    => floatval($inv->sgst_amount ?? 0),
+                    'igst_amount'    => floatval($inv->igst_amount ?? 0),
+                    'tax_amount'     => floatval($inv->tax_amount ?? 0),
+                    'grand_total'    => $grand,
+                    'payment_status' => $inv->payment_status ?? 'Pending',
+                    'pdf_rel'        => file_exists($diskPath) ? $pdfRel : '',
+                    'pdf_disk'       => file_exists($diskPath) ? $diskPath : ''
+                ];
+            }
+        }
+    }
+
+    // Fetch Purchase Bills (when party_status is 'Purchase' or All)
+    if ($partyStatusFilter === '' || $partyStatusFilter === 'Purchase') {
+        $purQry = "SELECT q.id, q.party_id, COALESCE(NULLIF(q.party_name, ''), p.party_name, '') AS party_name,
+                          COALESCE(NULLIF(q.gst_no, ''), p.gst_no, '') AS party_gst_no,
+                          q.purchase_no AS voucher_no, q.purchase_date AS tx_date, q.gst_type,
+                          q.total_amount, q.cgst_amount, q.sgst_amount, q.igst_amount, q.tax_amount,
+                          q.grand_total, q.payment_status, q.pdf_url
+                   FROM tbl_purchase q
+                   LEFT JOIN tbl_party p ON q.party_id = p.id
+                   WHERE q.company_id = {$company_id} AND q.status = 'active' AND q.payment_status = 'Paid' {$gstSinceCond} {$partyCond} {$purDateWhere}
+                   ORDER BY q.purchase_date ASC, q.id ASC";
+        $purchases = $ai_db->aiGetQueryObj($purQry);
+        if (!empty($purchases)) {
+            foreach ($purchases as $pur) {
+                $docId = (int)$pur->id;
+                $voucherNo = $pur->voucher_no ?? ('PUR-' . $docId);
+                $grand = floatval($pur->grand_total ?? 0);
+                $purchaseCount++;
+                $purchaseGrand += $grand;
+
+                // Resolve or generate individual purchase PDF in uploads/purchase/
+                $cleanPurSlug = preg_replace('/[^a-zA-Z0-9_]/', '_', $voucherNo);
+                $expectedRel = 'uploads/purchase/purchase_' . str_pad($docId, 2, '0', STR_PAD_LEFT) . '_' . $cleanPurSlug . '.pdf';
+                $pdfRel = !empty($pur->pdf_url) ? ltrim($pur->pdf_url, '/') : $expectedRel;
+                $diskPath = dirname(__DIR__) . '/' . $pdfRel;
+
+                if ((!file_exists($diskPath) || filesize($diskPath) < 500) && file_exists(dirname(__DIR__) . '/' . $expectedRel) && filesize(dirname(__DIR__) . '/' . $expectedRel) >= 500) {
+                    $pdfRel = $expectedRel;
+                    $diskPath = dirname(__DIR__) . '/' . $pdfRel;
+                }
+
+                if (!file_exists($diskPath) || filesize($diskPath) < 500) {
+                    $genPath = generateDocumentPdfServerSide($docId, 'purchase');
+                    if (!empty($genPath) && file_exists(dirname(__DIR__) . '/' . ltrim($genPath, '/'))) {
+                        $pdfRel = ltrim($genPath, '/');
+                        $diskPath = dirname(__DIR__) . '/' . $pdfRel;
+                    }
+                }
+
+                $rawList[] = [
+                    'id'             => $docId,
+                    'party_status'   => 'Purchase',
+                    'party_id'       => (int)$pur->party_id,
+                    'party_name'     => $pur->party_name ?? '',
+                    'gst_no'         => $pur->party_gst_no ?? '',
+                    'voucher_no'     => $voucherNo,
+                    'date'           => $pur->tx_date ?? '',
+                    'gst_type'       => $pur->gst_type ?? 'with_gst',
+                    'taxable_amount' => floatval($pur->total_amount ?? 0),
+                    'cgst_amount'    => floatval($pur->cgst_amount ?? 0),
+                    'sgst_amount'    => floatval($pur->sgst_amount ?? 0),
+                    'igst_amount'    => floatval($pur->igst_amount ?? 0),
+                    'tax_amount'     => floatval($pur->tax_amount ?? 0),
+                    'grand_total'    => $grand,
+                    'payment_status' => $pur->payment_status ?? 'Pending',
+                    'pdf_rel'        => file_exists($diskPath) ? $pdfRel : '',
+                    'pdf_disk'       => file_exists($diskPath) ? $diskPath : ''
+                ];
+            }
+        }
+    }
+
+    // Sort combined records chronologically
+    usort($rawList, function ($a, $b) {
+        $t1 = strtotime($a['date']);
+        $t2 = strtotime($b['date']);
+        if ($t1 === $t2) {
+            return $a['id'] - $b['id'];
+        }
+        return $t1 - $t2;
+    });
+
+    $records = [];
+    $pdfFilesToZip = [];
+    $totTaxable = 0.00;
+    $totCgst    = 0.00;
+    $totSgst    = 0.00;
+    $totIgst    = 0.00;
+    $totTax     = 0.00;
+    $totGrand   = 0.00;
+
+    foreach ($rawList as $item) {
+        $taxable = $item['taxable_amount'];
+        $cgst    = $item['cgst_amount'];
+        $sgst    = $item['sgst_amount'];
+        $igst    = $item['igst_amount'];
+        $tax     = $item['tax_amount'];
+        $grand   = $item['grand_total'];
+
+        $totTaxable += $taxable;
+        $totCgst    += $cgst;
+        $totSgst    += $sgst;
+        $totIgst    += $igst;
+        $totTax     += $tax;
+        $totGrand   += $grand;
+
+        $itemPdfUrl = !empty($item['pdf_rel']) ? (rtrim(SITE_URL, '/') . '/' . ltrim($item['pdf_rel'], '/')) : '';
+        if (!empty($item['pdf_disk']) && file_exists($item['pdf_disk'])) {
+            $zipEntryName = basename($item['pdf_disk']);
+            if ($partyStatusFilter === '') {
+                $zipEntryName = $item['party_status'] . '/' . $zipEntryName;
+            }
+            $pdfFilesToZip[$item['pdf_disk']] = $zipEntryName;
+        }
+
+        $records[] = [
+            'id'                    => $item['id'],
+            'party_status'          => $item['party_status'],
+            'party_id'              => $item['party_id'],
+            'party_name'            => $item['party_name'],
+            'gst_no'                => $item['gst_no'],
+            'voucher_no'            => $item['voucher_no'],
+            'date'                  => $item['date'],
+            'date_formatted'        => !empty($item['date']) ? date('d-m-Y', strtotime($item['date'])) : '',
+            'gst_type'              => $item['gst_type'],
+            'taxable_amount'        => round($taxable, 2),
+            'taxable_formatted'     => '₹' . number_format($taxable, 2),
+            'cgst_amount'           => round($cgst, 2),
+            'cgst_formatted'        => '₹' . number_format($cgst, 2),
+            'sgst_amount'           => round($sgst, 2),
+            'sgst_formatted'        => '₹' . number_format($sgst, 2),
+            'igst_amount'           => round($igst, 2),
+            'igst_formatted'        => '₹' . number_format($igst, 2),
+            'tax_amount'            => round($tax, 2),
+            'tax_formatted'         => '₹' . number_format($tax, 2),
+            'grand_total'           => round($grand, 2),
+            'grand_total_formatted' => '₹' . number_format($grand, 2),
+            'payment_status'        => $item['payment_status'],
+            'pdf_url'               => $itemPdfUrl
+        ];
+    }
+
+    $summaryData = [
+        'total_records'            => count($records),
+        'sales_count'              => $salesCount,
+        'purchase_count'           => $purchaseCount,
+        'total_taxable'            => round($totTaxable, 2),
+        'total_taxable_formatted'  => '₹' . number_format($totTaxable, 2),
+        'total_cgst'               => round($totCgst, 2),
+        'total_cgst_formatted'     => '₹' . number_format($totCgst, 2),
+        'total_sgst'               => round($totSgst, 2),
+        'total_sgst_formatted'     => '₹' . number_format($totSgst, 2),
+        'total_igst'               => round($totIgst, 2),
+        'total_igst_formatted'     => '₹' . number_format($totIgst, 2),
+        'total_tax'                => round($totTax, 2),
+        'total_tax_formatted'      => '₹' . number_format($totTax, 2),
+        'grand_total'              => round($totGrand, 2),
+        'grand_total_formatted'    => '₹' . number_format($totGrand, 2),
+        'sales_total'              => round($salesGrand, 2),
+        'sales_total_formatted'    => '₹' . number_format($salesGrand, 2),
+        'purchase_total'           => round($purchaseGrand, 2),
+        'purchase_total_formatted' => '₹' . number_format($purchaseGrand, 2)
+    ];
+
+    $filterData = [
+        'party_status' => $partyStatusFilter !== '' ? $partyStatusFilter : 'All',
+        'date'         => $exactDateYmd !== '' ? $exactDateYmd : null,
+        'start_date'   => $sDate !== '' ? $sDate : null,
+        'end_date'     => $eDate !== '' ? $eDate : null,
+        'month'        => $filterMonth > 0 ? $filterMonth : null,
+        'year'         => $filterYear > 0 ? $filterYear : null
+    ];
+
+    // Generate consolidated CA GST Statement PDF
+    $pdfRelPath = generateCaExportPdfMpdf($company, $records, $summaryData, $filterData);
+    $fullPdfUrl = !empty($pdfRelPath) ? (rtrim(SITE_URL, '/') . '/' . ltrim($pdfRelPath, '/')) : '';
+
+    // Build ZIP archive containing all filtered invoice/purchase PDFs from uploads folder
+    $fullZipUrl = '';
+    $addedToZipCount = 0;
+    if (!empty($pdfFilesToZip) && class_exists('ZipArchive')) {
+        $zipDir = dirname(__DIR__) . '/uploads/ca-export/';
+        if (!is_dir($zipDir)) {
+            @mkdir($zipDir, 0777, true);
+        }
+
+        $typeSlug = preg_replace('/[^a-zA-Z0-9_]/', '_', strtolower($filterData['party_status']));
+        if ($typeSlug === '') $typeSlug = 'all';
+        $zipSuffix = '';
+        if (!empty($sDate) || !empty($eDate)) {
+            $sPart = !empty($sDate) ? date('Ymd', strtotime($sDate)) : 'start';
+            $ePart = !empty($eDate) ? date('Ymd', strtotime($eDate)) : 'end';
+            $zipSuffix = '_' . $sPart . '_' . $ePart;
+        } elseif ($filterMonth > 0 && $filterYear > 0) {
+            $zipSuffix = '_' . sprintf('%04d%02d', $filterYear, $filterMonth);
+        } elseif ($filterYear > 0) {
+            $zipSuffix = '_' . $filterYear;
+        }
+
+        $zipFileName = 'ca_export_c' . str_pad($company_id, 2, '0', STR_PAD_LEFT) . '_' . $typeSlug . $zipSuffix . '.zip';
+        $zipTargetFile = $zipDir . $zipFileName;
+
+        $zip = new ZipArchive();
+        if ($zip->open($zipTargetFile, ZipArchive::CREATE | ZipArchive::OVERWRITE) === true) {
+            foreach ($pdfFilesToZip as $diskPdf => $entryName) {
+                if (file_exists($diskPdf)) {
+                    $zip->addFile($diskPdf, $entryName);
+                    $addedToZipCount++;
+                }
+            }
+            $zip->close();
+
+            if ($addedToZipCount > 0 && file_exists($zipTargetFile) && filesize($zipTargetFile) > 0) {
+                $fullZipUrl = rtrim(SITE_URL, '/') . '/uploads/ca-export/' . $zipFileName;
+            }
+        }
+    }
+
+    apiResponse(200, 'CA export data retrieved successfully.', [
+        'company_id'     => $company_id,
+        'company_name'   => $company['company_name'] ?? '',
+        'company_gst_no' => $company['gst_no'] ?? '',
+        'gst_applicable' => 1,
+        'gst_enabled_at' => !empty($gstEnabledAt) ? $gstEnabledAt : null,
+        'filters'        => $filterData,
+        'zip_url'        => $fullZipUrl,
+        'zip_file_count' => $addedToZipCount
     ]);
 }
 
