@@ -6514,14 +6514,29 @@ if ($action === 'dashboard') {
     $company_id = (int)$company['id'];
 
     // Unified Date Filter: start_date & end_date (Default: Current Month)
-    $startDateRaw = trim((string)($input['start_date'] ?? ($_GET['start_date'] ?? '')));
-    $endDateRaw   = trim((string)($input['end_date'] ?? ($_GET['end_date'] ?? '')));
+    // Party Status Filter: 'Sales' (default), 'Purchase', or 'All'
+    $startDateRaw   = trim((string)($input['start_date'] ?? ($_GET['start_date'] ?? '')));
+    $endDateRaw     = trim((string)($input['end_date'] ?? ($_GET['end_date'] ?? '')));
+    $rawPartyStatus = trim((string)($input['party_status'] ?? ($input['type'] ?? ($_GET['party_status'] ?? ($_GET['type'] ?? '')))));
 
     if ($startDateRaw !== '' && strtotime($startDateRaw) === false) {
         apiResponse(400, 'Invalid start_date format.');
     }
     if ($endDateRaw !== '' && strtotime($endDateRaw) === false) {
         apiResponse(400, 'Invalid end_date format.');
+    }
+
+    $partyStatusFilter = 'Sales';
+    if ($rawPartyStatus !== '') {
+        if (strcasecmp($rawPartyStatus, 'Sales') === 0 || strcasecmp($rawPartyStatus, 'Sale') === 0) {
+            $partyStatusFilter = 'Sales';
+        } elseif (strcasecmp($rawPartyStatus, 'Purchase') === 0) {
+            $partyStatusFilter = 'Purchase';
+        } elseif (strcasecmp($rawPartyStatus, 'All') === 0 || strcasecmp($rawPartyStatus, 'Both') === 0) {
+            $partyStatusFilter = 'All';
+        } else {
+            apiResponse(400, "Invalid party_status. Allowed values: 'Sales', 'Purchase', or 'All'.");
+        }
     }
 
     $isDefaultCurrentMonth = ($startDateRaw === '' && $endDateRaw === '');
@@ -6544,39 +6559,30 @@ if ($action === 'dashboard') {
         $purDateCond .= " AND purchase_date <= '{$filterEndDate}'";
     }
 
-    // 1. Sales & Payment Summary (Filtered by start_date & end_date / Default: Current Month)
+    // 1. Overall Summary / Metric Cards (ALL Company Data - NO Date/Month Filter)
+    // Total Sales & Payment Received (All Invoices)
     $salesRow = $ai_db->aiGetQueryObj("SELECT 
         COALESCE(SUM(grand_total), 0) AS total_sales,
         COALESCE(SUM(paid_amount), 0) AS total_sales_received,
-        COALESCE(SUM(cgst_amount), 0) AS total_sales_cgst,
-        COALESCE(SUM(sgst_amount), 0) AS total_sales_sgst,
         COUNT(id) AS total_invoices
         FROM tbl_invoice 
-        WHERE status = 'active' AND company_id = {$company_id} {$invDateCond}");
+        WHERE status = 'active' AND company_id = {$company_id}");
 
     $totalSales         = !empty($salesRow) ? floatval($salesRow[0]->total_sales) : 0.00;
     $totalSalesReceived = !empty($salesRow) ? floatval($salesRow[0]->total_sales_received) : 0.00;
     $totalSalesPending  = max(0, $totalSales - $totalSalesReceived);
-    $totalInvoices      = !empty($salesRow) ? (int)$salesRow[0]->total_invoices : 0;
-    $sTotCgst           = !empty($salesRow) ? floatval($salesRow[0]->total_sales_cgst) : 0.00;
-    $sTotSgst           = !empty($salesRow) ? floatval($salesRow[0]->total_sales_sgst) : 0.00;
 
-    // Total Purchase & Payment Payable (Filtered by start_date & end_date / Default: Current Month)
+    // Total Purchase & Payment Payable (All Bills)
     $purRow = $ai_db->aiGetQueryObj("SELECT 
         COALESCE(SUM(grand_total), 0) AS total_purchase,
         COALESCE(SUM(paid_amount), 0) AS total_purchase_paid,
-        COALESCE(SUM(cgst_amount), 0) AS total_pur_cgst,
-        COALESCE(SUM(sgst_amount), 0) AS total_pur_sgst,
         COUNT(id) AS total_purchases
         FROM tbl_purchase 
-        WHERE status = 'active' AND company_id = {$company_id} {$purDateCond}");
+        WHERE status = 'active' AND company_id = {$company_id}");
 
     $totalPurchase        = !empty($purRow) ? floatval($purRow[0]->total_purchase) : 0.00;
     $totalPurchasePaid    = !empty($purRow) ? floatval($purRow[0]->total_purchase_paid) : 0.00;
     $totalPurchasePayable = max(0, $totalPurchase - $totalPurchasePaid);
-    $totalPurchases       = !empty($purRow) ? (int)$purRow[0]->total_purchases : 0;
-    $pTotCgst             = !empty($purRow) ? floatval($purRow[0]->total_pur_cgst) : 0.00;
-    $pTotSgst             = !empty($purRow) ? floatval($purRow[0]->total_pur_sgst) : 0.00;
 
     // 2. Customer Counts (Current Year customers for tbl_party of this company)
     $currentYear = date('Y');
@@ -6621,63 +6627,22 @@ if ($action === 'dashboard') {
     $restockNeededProducts = !empty($prodRow) ? (int)$prodRow[0]->restock_needed_products : 0;
     $totalStockQuantity    = !empty($prodRow) ? floatval($prodRow[0]->total_stock_quantity) : 0.00;
 
-    // 4. Sales & Purchase Outstanding Section (Uses unified start_date & end_date filter)
+    // 4. Sales & Purchase Outstanding Section (Filtered by start_date & end_date / Default: Current Month, party_status default: 'Sales')
     $fromDateFormatted = ($filterStartDate !== '') ? date('d/m/Y', strtotime($filterStartDate)) : 'Beginning';
     $toDateFormatted   = ($filterEndDate !== '') ? date('d/m/Y', strtotime($filterEndDate)) : 'Today';
     $rangeText         = 'From Date :- ' . $fromDateFormatted . ' To Date :- ' . $toDateFormatted;
 
-    $salesOutstanding = [
-        'title'                    => 'Sales Outstanding',
-        'sub_title'                => 'Customer Overview',
-        'from_date'                => $filterStartDate,
-        'to_date'                  => $filterEndDate,
-        'from_date_formatted'      => $fromDateFormatted,
-        'to_date_formatted'        => $toDateFormatted,
-        'range_text'               => $rangeText,
-        'total_amount'             => round($totalSales, 2),
-        'total_amount_formatted'   => '₹' . number_format($totalSales, 2),
-        'total_received'           => round($totalSalesReceived, 2),
-        'total_received_formatted' => '₹' . number_format($totalSalesReceived, 2),
-        'total_pending'            => round($totalSalesPending, 2),
-        'total_pending_formatted'  => '₹' . number_format($totalSalesPending, 2),
-        'total_sgst'               => round($sTotSgst, 2),
-        'total_sgst_formatted'     => '₹' . number_format($sTotSgst, 2),
-        'total_cgst'               => round($sTotCgst, 2),
-        'total_cgst_formatted'     => '₹' . number_format($sTotCgst, 2),
-        'total_invoices'           => $totalInvoices
-    ];
-
-    $purchaseOutstanding = [
-        'title'                   => 'Purchase Outstanding',
-        'sub_title'               => 'Supplier Overview',
-        'from_date'               => $filterStartDate,
-        'to_date'                 => $filterEndDate,
-        'from_date_formatted'     => $fromDateFormatted,
-        'to_date_formatted'       => $toDateFormatted,
-        'range_text'              => $rangeText,
-        'total_bill'              => round($totalPurchase, 2),
-        'total_bill_formatted'    => '₹' . number_format($totalPurchase, 2),
-        'total_payable'           => round($totalPurchasePaid, 2),
-        'total_payable_formatted' => '₹' . number_format($totalPurchasePaid, 2),
-        'total_pending'           => round($totalPurchasePayable, 2),
-        'total_pending_formatted' => '₹' . number_format($totalPurchasePayable, 2),
-        'total_sgst'              => round($pTotSgst, 2),
-        'total_sgst_formatted'    => '₹' . number_format($pTotSgst, 2),
-        'total_cgst'              => round($pTotCgst, 2),
-        'total_cgst_formatted'    => '₹' . number_format($pTotCgst, 2),
-        'total_purchases'         => $totalPurchases
-    ];
-
-    apiResponse(200, 'Dashboard data retrieved successfully.', [
+    $responseData = [
         'company_id'   => $company_id,
         'company_name' => $company['company_name'] ?? '',
+        'party_status' => $partyStatusFilter,
         'date_filter'  => [
             'start_date' => $filterStartDate !== '' ? $filterStartDate : null,
             'end_date'   => $filterEndDate !== '' ? $filterEndDate : null,
             'is_default_current_month' => $isDefaultCurrentMonth
         ],
 
-        // Metrics (Overview)
+        // Metrics (Overview - All Company Data)
         'metrics' => [
             'total_sales' => [
                 'amount'           => round($totalSales, 2),
@@ -6721,11 +6686,88 @@ if ($action === 'dashboard') {
                 'stock_quantity'         => round($totalStockQuantity, 2),
                 'label'                  => 'Total Products'
             ]
-        ],
+        ]
+    ];
 
-        'sales_outstanding'    => $salesOutstanding,
-        'purchase_outstanding' => $purchaseOutstanding
-    ]);
+    if ($partyStatusFilter === 'Sales' || $partyStatusFilter === 'All') {
+        $filteredInvRow = $ai_db->aiGetQueryObj("SELECT 
+            COALESCE(SUM(grand_total), 0) AS total_payment,
+            COALESCE(SUM(paid_amount), 0) AS total_received,
+            COALESCE(SUM(cgst_amount), 0) AS total_cgst,
+            COALESCE(SUM(sgst_amount), 0) AS total_sgst,
+            COUNT(id) AS total_invoices
+            FROM tbl_invoice 
+            WHERE status = 'active' AND company_id = {$company_id} {$invDateCond}");
+
+        $sTotPayment   = !empty($filteredInvRow) ? floatval($filteredInvRow[0]->total_payment) : 0.00;
+        $sTotReceived  = !empty($filteredInvRow) ? floatval($filteredInvRow[0]->total_received) : 0.00;
+        $sTotPending   = max(0, $sTotPayment - $sTotReceived);
+        $sTotCgst      = !empty($filteredInvRow) ? floatval($filteredInvRow[0]->total_cgst) : 0.00;
+        $sTotSgst      = !empty($filteredInvRow) ? floatval($filteredInvRow[0]->total_sgst) : 0.00;
+        $totalInvoices = !empty($filteredInvRow) ? (int)$filteredInvRow[0]->total_invoices : 0;
+
+        $responseData['sales_outstanding'] = [
+            'title'                    => 'Sales Outstanding',
+            'sub_title'                => 'Customer Overview',
+            'from_date'                => $filterStartDate,
+            'to_date'                  => $filterEndDate,
+            'from_date_formatted'      => $fromDateFormatted,
+            'to_date_formatted'        => $toDateFormatted,
+            'range_text'               => $rangeText,
+            'total_amount'             => round($sTotPayment, 2),
+            'total_amount_formatted'   => '₹' . number_format($sTotPayment, 2),
+            'total_received'           => round($sTotReceived, 2),
+            'total_received_formatted' => '₹' . number_format($sTotReceived, 2),
+            'total_pending'            => round($sTotPending, 2),
+            'total_pending_formatted'  => '₹' . number_format($sTotPending, 2),
+            'total_sgst'               => round($sTotSgst, 2),
+            'total_sgst_formatted'     => '₹' . number_format($sTotSgst, 2),
+            'total_cgst'               => round($sTotCgst, 2),
+            'total_cgst_formatted'     => '₹' . number_format($sTotCgst, 2),
+            'total_invoices'           => $totalInvoices
+        ];
+    }
+
+    if ($partyStatusFilter === 'Purchase' || $partyStatusFilter === 'All') {
+        $filteredPurRow = $ai_db->aiGetQueryObj("SELECT 
+            COALESCE(SUM(grand_total), 0) AS total_payment,
+            COALESCE(SUM(paid_amount), 0) AS total_payable,
+            COALESCE(SUM(cgst_amount), 0) AS total_cgst,
+            COALESCE(SUM(sgst_amount), 0) AS total_sgst,
+            COUNT(id) AS total_purchases
+            FROM tbl_purchase 
+            WHERE status = 'active' AND company_id = {$company_id} {$purDateCond}");
+
+        $pTotPayment    = !empty($filteredPurRow) ? floatval($filteredPurRow[0]->total_payment) : 0.00;
+        $pTotPayable    = !empty($filteredPurRow) ? floatval($filteredPurRow[0]->total_payable) : 0.00;
+        $pTotPending    = max(0, $pTotPayment - $pTotPayable);
+        $pTotCgst       = !empty($filteredPurRow) ? floatval($filteredPurRow[0]->total_cgst) : 0.00;
+        $pTotSgst       = !empty($filteredPurRow) ? floatval($filteredPurRow[0]->total_sgst) : 0.00;
+        $totalPurchases = !empty($filteredPurRow) ? (int)$filteredPurRow[0]->total_purchases : 0;
+
+        $responseData['purchase_outstanding'] = [
+            'title'                   => 'Purchase Outstanding',
+            'sub_title'               => 'Supplier Overview',
+            'from_date'               => $filterStartDate,
+            'to_date'                 => $filterEndDate,
+            'from_date_formatted'     => $fromDateFormatted,
+            'to_date_formatted'       => $toDateFormatted,
+            'range_text'              => $rangeText,
+            'total_bill'              => round($pTotPayment, 2),
+            'total_bill_formatted'    => '₹' . number_format($pTotPayment, 2),
+            'total_payable'           => round($pTotPayable, 2),
+            'total_payable_formatted' => '₹' . number_format($pTotPayable, 2),
+            'total_pending'           => round($pTotPending, 2),
+            'total_pending_formatted' => '₹' . number_format($pTotPending, 2),
+            'total_sgst'              => round($pTotSgst, 2),
+            'total_sgst_formatted'    => '₹' . number_format($pTotSgst, 2),
+            'total_cgst'              => round($pTotCgst, 2),
+            'total_cgst_formatted'    => '₹' . number_format($pTotCgst, 2),
+            'total_purchases'         => $totalPurchases
+        ];
+    }
+
+    apiResponse(200, 'Dashboard data retrieved successfully.', $responseData);
 }
 
 if ($action === 'payment-mode-list') {
