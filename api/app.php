@@ -124,6 +124,127 @@ function buildApiPaginationData($page, $limit, $totalRecords)
     ];
 }
 
+/**
+ * Get temp state file path used to persist per-list name sort toggle direction across calls.
+ */
+function getApiSortToggleFilePath($stateKey)
+{
+    $baseDir = rtrim((string)sys_get_temp_dir(), "\\/");
+    if ($baseDir === '' || !is_writable($baseDir)) {
+        $baseDir = __DIR__ . '/../uploads';
+    }
+    $dir = $baseDir . DIRECTORY_SEPARATOR . 'oc_gst_sort_state';
+    if (!is_dir($dir)) {
+        @mkdir($dir, 0777, true);
+    }
+    return $dir . DIRECTORY_SEPARATOR . md5($stateKey) . '.txt';
+}
+
+/**
+ * Resolve SQL ORDER BY clause from `filter` / `sort_by` and direction (`order`, `sort_order`, `sort`, etc.).
+ * When `$toggleStateKey` is supplied and `filter=name` is called repeatedly without an explicit direction on page 1,
+ * it alternates ASC -> DESC -> ASC, and resets when another filter/default is used.
+ */
+function resolveListSortOrderBy($input, $alias = 'q', $partyNameCol = 'q.party_name', $allowAmount = true, $toggleStateKey = '', $page = 1)
+{
+    $sortFilter = '';
+    foreach ([$input['filter'] ?? null, $_GET['filter'] ?? null, $input['sort_by'] ?? null, $_GET['sort_by'] ?? null] as $cand) {
+        $val = strtolower(trim((string)$cand));
+        if ($val !== '') {
+            $sortFilter = $val;
+            break;
+        }
+    }
+
+    $sortDir = 'ASC';
+    $hasExplicitDir = false;
+    $dirCandidates = [
+        $input['order'] ?? null,
+        $input['sort_order'] ?? null,
+        $input['order_by'] ?? null,
+        $input['sort'] ?? null,
+        $input['direction'] ?? null,
+        $input['dir'] ?? null,
+        $_GET['order'] ?? null,
+        $_GET['sort_order'] ?? null,
+        $_GET['order_by'] ?? null,
+        $_GET['sort'] ?? null,
+        $_GET['direction'] ?? null,
+        $_GET['dir'] ?? null,
+    ];
+    foreach ($dirCandidates as $cand) {
+        $val = strtoupper(trim((string)$cand));
+        if ($val === 'ASC' || $val === 'DESC') {
+            $sortDir = $val;
+            $hasExplicitDir = true;
+            break;
+        }
+    }
+
+    $stateFile = ($toggleStateKey !== '') ? getApiSortToggleFilePath($toggleStateKey) : '';
+
+    if ($allowAmount && in_array($sortFilter, ['highest'], true)) {
+        if ($stateFile !== '' && $page <= 1 && file_exists($stateFile)) {
+            @unlink($stateFile);
+        }
+        return "ORDER BY {$alias}.grand_total DESC, {$alias}.id DESC";
+    }
+    if ($allowAmount && in_array($sortFilter, ['lowest'], true)) {
+        if ($stateFile !== '' && $page <= 1 && file_exists($stateFile)) {
+            @unlink($stateFile);
+        }
+        return "ORDER BY {$alias}.grand_total ASC, {$alias}.id ASC";
+    }
+    if (in_array($sortFilter, ['oldest'], true)) {
+        if ($stateFile !== '' && $page <= 1 && file_exists($stateFile)) {
+            @unlink($stateFile);
+        }
+        return "ORDER BY {$alias}.id ASC";
+    }
+    if (in_array($sortFilter, ['latest'], true)) {
+        if ($stateFile !== '' && $page <= 1 && file_exists($stateFile)) {
+            @unlink($stateFile);
+        }
+        return "ORDER BY {$alias}.id DESC";
+    }
+
+    $nameExpr = "TRIM({$partyNameCol})";
+    if (in_array($sortFilter, ['name', 'party_name', 'a_to_z', 'az'], true)) {
+        if ($stateFile !== '') {
+            $lastDir = file_exists($stateFile) ? strtoupper(trim((string)@file_get_contents($stateFile))) : '';
+            if (!$hasExplicitDir) {
+                if ($page <= 1) {
+                    $sortDir = ($lastDir === 'ASC') ? 'DESC' : 'ASC';
+                    @file_put_contents($stateFile, $sortDir, LOCK_EX);
+                } else {
+                    $sortDir = ($lastDir === 'DESC') ? 'DESC' : 'ASC';
+                }
+            } elseif ($page <= 1) {
+                @file_put_contents($stateFile, $sortDir, LOCK_EX);
+            }
+        }
+        return "ORDER BY LOWER({$nameExpr}) {$sortDir}, {$nameExpr} {$sortDir}, {$alias}.id DESC";
+    }
+    if (in_array($sortFilter, ['name_asc', 'name-asc', 'name asc', 'asc'], true)) {
+        if ($stateFile !== '' && $page <= 1) {
+            @file_put_contents($stateFile, 'ASC', LOCK_EX);
+        }
+        return "ORDER BY LOWER({$nameExpr}) ASC, {$nameExpr} ASC, {$alias}.id DESC";
+    }
+    if (in_array($sortFilter, ['name_desc', 'name-desc', 'name desc', 'z_to_a', 'za', 'desc'], true)) {
+        if ($stateFile !== '' && $page <= 1) {
+            @file_put_contents($stateFile, 'DESC', LOCK_EX);
+        }
+        return "ORDER BY LOWER({$nameExpr}) DESC, {$nameExpr} DESC, {$alias}.id DESC";
+    }
+
+    if ($stateFile !== '' && $page <= 1 && file_exists($stateFile)) {
+        @unlink($stateFile);
+    }
+
+    return "ORDER BY {$alias}.id DESC";
+}
+
 
 function authenticateCompany($input = [], $includeLocation = false)
 {
@@ -847,16 +968,11 @@ if ($action === 'customer-list') {
         $searchCond = " AND (p.party_name LIKE '%{$safeSearch}%' OR p.mobile_no LIKE '%{$safeSearch}%' OR p.email LIKE '%{$safeSearch}%' OR p.gst_no LIKE '%{$safeSearch}%')";
     }
 
-    // Sort Filter: latest (default), name (alphabetical A-Z or Z-A), oldest
-    $orderBy = "ORDER BY p.id DESC"; // Default: latest record
-
-    if (in_array($generalFilter, ['oldest'], true)) {
-        $orderBy = "ORDER BY p.id ASC";
-    } elseif (in_array($generalFilter, ['latest'], true)) {
-        $orderBy = "ORDER BY p.id DESC";
-    }
-
     list($page, $limit, $offset, $isPaginated) = getApiPaginationParams($input, 10);
+
+    // Sort Filter: default p.id DESC; repeated `filter=name` on page 1 toggles party_name ASC -> DESC -> ASC
+    $toggleStateKey = 'customer_list_' . $cId . '_' . ($filterPartyStatus !== '' ? strtolower($filterPartyStatus) : 'all');
+    $orderBy = resolveListSortOrderBy($input, 'p', 'p.party_name', false, $toggleStateKey, $page);
 
     // Get total filtered count for pagination
     $countQry = "SELECT COUNT(p.id) AS cnt FROM tbl_party p WHERE p.company_id = {$cId} {$statusCond} {$partyStatusCond} {$searchCond}";
@@ -901,13 +1017,7 @@ if ($action === 'customer-list') {
 
     $parties = $ai_db->aiGetQueryObj($partyQry);
 
-    $partyStatusCondSummary = "";
-    if (strcasecmp($filterPartyStatus, 'Sales') === 0) {
-        $partyStatusCondSummary = " AND party_status = 'Sales'";
-    } elseif (strcasecmp($filterPartyStatus, 'Purchase') === 0) {
-        $partyStatusCondSummary = " AND party_status = 'Purchase'";
-    }
-
+    // Summary (Default company-wide totals across ALL active parties, unaffected by party_status filter)
     $currentYear = date('Y');
     $summaryQry = "SELECT 
                         COUNT(CASE WHEN YEAR(created_at) = '{$currentYear}' THEN 1 END) AS current_year_customers,
@@ -915,7 +1025,7 @@ if ($action === 'customer-list') {
                         COALESCE(SUM(CASE WHEN outstanding > 0 THEN outstanding ELSE 0 END), 0) AS total_receivable,
                         COUNT(CASE WHEN outstanding > 0 THEN 1 END) AS receivable_clients_count
                    FROM tbl_party 
-                   WHERE company_id = {$cId} AND status = 'active' {$partyStatusCondSummary}";
+                   WHERE company_id = {$cId} AND status = 'active'";
     $summaryRes = $ai_db->aiGetQueryObj($summaryQry);
     $sumData = !empty($summaryRes) ? $summaryRes[0] : null;
 
@@ -925,7 +1035,6 @@ if ($action === 'customer-list') {
     $receivableClients = (int)($sumData->receivable_clients_count ?? 0);
 
     // Compute company-level total overdue amount and count of parties with overdue invoices
-    $overduePartyJoin = ($partyStatusCondSummary !== "") ? " AND party_id IN (SELECT id FROM tbl_party WHERE company_id = {$cId} {$partyStatusCondSummary})" : "";
     $overdueSummaryQry = "SELECT 
                             COALESCE(SUM(grand_total - paid_amount), 0) AS total_overdue_amt,
                             COUNT(DISTINCT party_id) AS overdue_parties_count
@@ -934,8 +1043,7 @@ if ($action === 'customer-list') {
                             AND status = 'active' 
                             AND payment_status != 'Paid' 
                             AND due_date IS NOT NULL 
-                            AND due_date < '{$todayDate}'
-                            {$overduePartyJoin}";
+                            AND due_date < '{$todayDate}'";
     $overdueSummaryRes = $ai_db->aiGetQueryObj($overdueSummaryQry);
     $totalOverdueAmt = (float)($overdueSummaryRes[0]->total_overdue_amt ?? 0);
     $overduePartiesCount = (int)($overdueSummaryRes[0]->overdue_parties_count ?? 0);
@@ -1636,21 +1744,10 @@ if ($action === 'quotation-list') {
         $searchCond = " AND (q.quotation_no LIKE '%{$safeSearch}%' OR q.party_name LIKE '%{$safeSearch}%' OR q.gst_no LIKE '%{$safeSearch}%')";
     }
 
-    // Sort Filter: latest (default), oldest, highest amt, lowest amt
-    $sortFilter = strtolower(trim((string)($input['filter'] ?? $_GET['filter'] ?? '')));
-    $orderBy = "ORDER BY q.id DESC"; // Default: latest
-
-    if (in_array($sortFilter, ['highest'], true)) {
-        $orderBy = "ORDER BY q.grand_total DESC, q.id DESC";
-    } elseif (in_array($sortFilter, ['lowest'], true)) {
-        $orderBy = "ORDER BY q.grand_total ASC, q.id ASC";
-    } elseif (in_array($sortFilter, ['oldest'], true)) {
-        $orderBy = "ORDER BY q.id ASC";
-    } elseif (in_array($sortFilter, ['latest'], true)) {
-        $orderBy = "ORDER BY q.id DESC";
-    }
-
     list($page, $limit, $offset, $isPaginated) = getApiPaginationParams($input, 10);
+
+    // Sort Filter: latest (default), oldest, highest amt, lowest amt, name (party_name A-Z / Z-A)
+    $orderBy = resolveListSortOrderBy($input, 'q', "COALESCE(NULLIF(TRIM(q.party_name), ''), p.party_name)", true, 'quotation_list_' . $cId, $page);
 
     // Total filtered records count for pagination
     $countQry = "SELECT COUNT(q.id) AS cnt FROM tbl_quotation q WHERE q.company_id = {$cId} {$dueCond} {$statusCond} {$quoStatusCond} {$partyCond} {$searchCond}";
@@ -3426,21 +3523,10 @@ if ($action === 'invoice-list') {
         $searchCond = " AND (q.invoice_no LIKE '%{$safeSearch}%' OR q.party_name LIKE '%{$safeSearch}%' OR q.gst_no LIKE '%{$safeSearch}%')";
     }
 
-    // Sort Filter: latest (default), oldest, highest amt, lowest amt
-    $sortFilter = strtolower(trim((string)($input['filter'] ?? $_GET['filter'])));
-    $orderBy = "ORDER BY q.id DESC"; // Default: latest
-
-    if (in_array($sortFilter, ['highest'], true)) {
-        $orderBy = "ORDER BY q.grand_total DESC, q.id DESC";
-    } elseif (in_array($sortFilter, ['lowest'], true)) {
-        $orderBy = "ORDER BY q.grand_total ASC, q.id ASC";
-    } elseif (in_array($sortFilter, ['oldest'], true)) {
-        $orderBy = "ORDER BY q.id ASC";
-    } elseif (in_array($sortFilter, ['latest'], true)) {
-        $orderBy = "ORDER BY q.id DESC";
-    }
-
     list($page, $limit, $offset, $isPaginated) = getApiPaginationParams($input, 10);
+
+    // Sort Filter: latest (default), oldest, highest amt, lowest amt, name (party_name A-Z / Z-A)
+    $orderBy = resolveListSortOrderBy($input, 'q', "COALESCE(NULLIF(TRIM(q.party_name), ''), p.party_name)", true, 'invoice_list_' . $cId, $page);
 
     // Count total filtered invoices for pagination
     $countQry = "SELECT COUNT(q.id) AS cnt FROM tbl_invoice q WHERE q.company_id = {$cId} {$payCond} {$statusCond} {$partyCond} {$dateCond} {$searchCond}";
@@ -4890,21 +4976,10 @@ if ($action === 'purchase-list') {
         $searchCond = " AND (q.purchase_no LIKE '%{$safeSearch}%' OR q.party_name LIKE '%{$safeSearch}%' OR q.gst_no LIKE '%{$safeSearch}%')";
     }
 
-    // Sort Filter: latest (default), oldest, highest amt, lowest amt
-    $sortFilter = strtolower(trim((string)($input['filter'] ?? $_GET['filter'] ?? '')));
-    $orderBy = "ORDER BY q.id DESC"; // Default: latest
-
-    if (in_array($sortFilter, ['highest'], true)) {
-        $orderBy = "ORDER BY q.grand_total DESC, q.id DESC";
-    } elseif (in_array($sortFilter, ['lowest'], true)) {
-        $orderBy = "ORDER BY q.grand_total ASC, q.id ASC";
-    } elseif (in_array($sortFilter, ['oldest'], true)) {
-        $orderBy = "ORDER BY q.id ASC";
-    } elseif (in_array($sortFilter, ['latest'], true)) {
-        $orderBy = "ORDER BY q.id DESC";
-    }
-
     list($page, $limit, $offset, $isPaginated) = getApiPaginationParams($input, 10);
+
+    // Sort Filter: latest (default), oldest, highest amt, lowest amt, name (party_name A-Z / Z-A)
+    $orderBy = resolveListSortOrderBy($input, 'q', "COALESCE(NULLIF(TRIM(q.party_name), ''), p.party_name)", true, 'purchase_list_' . $cId, $page);
 
     // Count total filtered purchases for pagination
     $countQry = "SELECT COUNT(q.id) AS cnt FROM tbl_purchase q WHERE q.company_id = {$cId} {$payCond} {$statusCond} {$partyCond} {$dateCond} {$searchCond}";
