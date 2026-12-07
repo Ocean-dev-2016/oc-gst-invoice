@@ -1358,6 +1358,17 @@ if ($action === 'customer-edit') {
     $custOverdueAmt = (float)($custOverdueRes[0]->overdue_amount ?? 0);
     $custOverdueCount = (int)($custOverdueRes[0]->overdue_invoices_count ?? 0);
 
+    // Total generated bills amount & count based on party_status ('Sales' -> tbl_invoice, 'Purchase' -> tbl_purchase)
+    $partyStatusVal = $cust->party_status ?? 'Sales';
+    $billTable = (strcasecmp($partyStatusVal, 'Purchase') === 0) ? 'tbl_purchase' : 'tbl_invoice';
+    $billSummaryRes = $ai_db->aiGetQueryObj("SELECT 
+        COALESCE(SUM(grand_total), 0) AS total_bill,
+        COUNT(id) AS total_bill_count
+    FROM {$billTable}
+    WHERE company_id = {$company_id} AND party_id = {$customerId} AND status = 'active'");
+    $totalBillAmt = !empty($billSummaryRes) ? round((float)$billSummaryRes[0]->total_bill, 2) : 0.00;
+    $totalBillCount = !empty($billSummaryRes) ? (int)$billSummaryRes[0]->total_bill_count : 0;
+
     $invoiceHistoryRows = $ai_db->aiGetQueryObj("
         SELECT id, invoice_no, invoice_date, grand_total, payment_status
         FROM tbl_invoice
@@ -1379,29 +1390,75 @@ if ($action === 'customer-edit') {
         }
     }
 
-    $paymentHistoryRows = $ai_db->aiGetQueryObj("
-        SELECT ip.id, ip.invoice_id, ip.payment_date, ip.payment_mode, ip.amount,
-               inv.invoice_no, inv.invoice_date
-        FROM tbl_invoice_payments ip
-        INNER JOIN tbl_invoice inv ON inv.id = ip.invoice_id
-        WHERE ip.company_id = {$company_id} AND ip.party_id = {$customerId}
-        ORDER BY ip.payment_date DESC, ip.id DESC
-    ");
+    $purchaseHistory = [];
+    if (strcasecmp($partyStatusVal, 'Purchase') === 0) {
+        $purchaseHistoryRows = $ai_db->aiGetQueryObj("
+            SELECT id, purchase_no, purchase_date, grand_total, payment_status
+            FROM tbl_purchase
+            WHERE company_id = {$company_id} AND party_id = {$customerId}
+            ORDER BY purchase_date DESC, id DESC
+        ");
+        if (!empty($purchaseHistoryRows)) {
+            foreach ($purchaseHistoryRows as $purchaseRow) {
+                $purchaseHistory[] = [
+                    'purchase_id'             => (int)$purchaseRow->id,
+                    'purchase_no'             => $purchaseRow->purchase_no ?? '',
+                    'purchase_date'           => $purchaseRow->purchase_date ?? '',
+                    'purchase_date_formatted' => !empty($purchaseRow->purchase_date) ? date('d-m-Y', strtotime($purchaseRow->purchase_date)) : '',
+                    'amount'                  => (float)($purchaseRow->grand_total ?? 0),
+                    'amount_formatted'        => '₹' . number_format((float)($purchaseRow->grand_total ?? 0), 2),
+                    'payment_status'          => $purchaseRow->payment_status ?? 'Pending'
+                ];
+            }
+        }
+    }
+
+    $isPurchaseParty = (strcasecmp($partyStatusVal, 'Purchase') === 0);
+    if ($isPurchaseParty) {
+        $paymentHistoryRows = $ai_db->aiGetQueryObj("
+            SELECT pp.id, pp.purchase_id AS doc_id, pp.payment_date, pp.payment_mode, pp.amount,
+                   pur.purchase_no AS doc_no, pur.purchase_date AS doc_date
+            FROM tbl_purchase_payments pp
+            INNER JOIN tbl_purchase pur ON pur.id = pp.purchase_id
+            WHERE pp.company_id = {$company_id} AND pp.party_id = {$customerId}
+            ORDER BY pp.payment_date DESC, pp.id DESC
+        ");
+    } else {
+        $paymentHistoryRows = $ai_db->aiGetQueryObj("
+            SELECT ip.id, ip.invoice_id AS doc_id, ip.payment_date, ip.payment_mode, ip.amount,
+                   inv.invoice_no AS doc_no, inv.invoice_date AS doc_date
+            FROM tbl_invoice_payments ip
+            INNER JOIN tbl_invoice inv ON inv.id = ip.invoice_id
+            WHERE ip.company_id = {$company_id} AND ip.party_id = {$customerId}
+            ORDER BY ip.payment_date DESC, ip.id DESC
+        ");
+    }
+
     $paymentHistory = [];
     if (!empty($paymentHistoryRows)) {
+        $idKey            = $isPurchaseParty ? 'purchase_id' : 'invoice_id';
+        $noKey            = $isPurchaseParty ? 'purchase_no' : 'invoice_no';
+        $dateKey          = $isPurchaseParty ? 'purchase_date' : 'invoice_date';
+        $dateFormattedKey = $isPurchaseParty ? 'purchase_date_formatted' : 'invoice_date_formatted';
+
         foreach ($paymentHistoryRows as $paymentRow) {
+            $docDate = $paymentRow->doc_date ?? '';
+            $payDate = $paymentRow->payment_date ?? '';
+            $rawMode = $paymentRow->payment_mode ?? '';
+            $payAmt  = (float)($paymentRow->amount ?? 0);
+
             $paymentHistory[] = [
-                'payment_id' => (int)$paymentRow->id,
-                'invoice_id' => (int)$paymentRow->invoice_id,
-                'invoice_no' => $paymentRow->invoice_no ?? '',
-                'invoice_date' => $paymentRow->invoice_date ?? '',
-                'invoice_date_formatted' => !empty($paymentRow->invoice_date) ? date('d-m-Y', strtotime($paymentRow->invoice_date)) : '',
-                'payment_date' => $paymentRow->payment_date ?? '',
-                'payment_date_formatted' => !empty($paymentRow->payment_date) ? date('d-m-Y', strtotime($paymentRow->payment_date)) : '',
-                'payment_mode_id' => (int)(function_exists('getPaymentModeId') ? getPaymentModeId($paymentRow->payment_mode ?? '') : ($paymentRow->payment_mode ?? 0)),
-                'payment_mode' => function_exists('getPaymentModeName') ? getPaymentModeName($paymentRow->payment_mode ?? '') : ($paymentRow->payment_mode ?? ''),
-                'amount' => (float)($paymentRow->amount ?? 0),
-                'amount_formatted' => '₹' . number_format((float)($paymentRow->amount ?? 0), 2)
+                'payment_id'             => (int)$paymentRow->id,
+                $idKey                   => (int)$paymentRow->doc_id,
+                $noKey                   => $paymentRow->doc_no ?? '',
+                $dateKey                 => $docDate,
+                $dateFormattedKey        => !empty($docDate) ? date('d-m-Y', strtotime($docDate)) : '',
+                'payment_date'           => $payDate,
+                'payment_date_formatted' => !empty($payDate) ? date('d-m-Y', strtotime($payDate)) : '',
+                'payment_mode_id'        => (int)(function_exists('getPaymentModeId') ? getPaymentModeId($rawMode) : ($rawMode ?: 0)),
+                'payment_mode'           => function_exists('getPaymentModeName') ? getPaymentModeName($rawMode) : $rawMode,
+                'amount'                 => $payAmt,
+                'amount_formatted'       => '₹' . number_format($payAmt, 2)
             ];
         }
     }
@@ -1433,6 +1490,9 @@ if ($action === 'customer-edit') {
         'balance_type'        => $cust->balance_type ?? 'Debit',
         'outstanding'         => (float)($cust->outstanding ?? 0),
         'outstanding_formatted' => '₹' . number_format((float)($cust->outstanding ?? 0), 2),
+        'total_bill'          => $totalBillAmt,
+        'total_bill_formatted' => '₹' . number_format($totalBillAmt, 2),
+        'total_bill_count'    => $totalBillCount,
         'overdue_amount'      => $custOverdueAmt,
         'overdue_formatted'   => '₹' . number_format($custOverdueAmt, 2),
         'overdue_invoices_count' => $custOverdueCount,
@@ -1461,6 +1521,7 @@ if ($action === 'customer-edit') {
         'shipping_city_name'  => $cust->shipping_city_name ?? '',
         'shipping_pincode'    => $cust->shipping_pincode ?? '',
         'invoice_history'     => $invoiceHistory,
+        'purchase_history'    => $purchaseHistory,
         'payment_history'     => $paymentHistory,
         'created_at'          => $cust->created_at ?? ''
     ]);
@@ -7095,14 +7156,11 @@ if ($action === 'invoice-template-set-default') {
     ]);
 }
 
-if ($action === 'app-configuration') {
-    if ($method !== 'GET' && $method !== 'POST') {
-        apiResponse(405, 'Method not allowed. Use GET or POST.');
-    }
-
-    $input = getApiInput();
-
-    // Fetch all settings from tbl_settings
+/**
+ * Fetch all setting_key => setting_value rows from tbl_settings safely.
+ */
+function getApiSettingsMap($ai_db)
+{
     $settingsMap = [];
     if (function_exists('tableExists') ? tableExists('tbl_settings') : true) {
         $settingRows = $ai_db->aiGetQueryObj("SELECT setting_key, setting_value FROM tbl_settings");
@@ -7112,7 +7170,43 @@ if ($action === 'app-configuration') {
             }
         }
     }
+    return $settingsMap;
+}
 
+if ($action === 'about-app') {
+    if ($method !== 'GET' && $method !== 'POST') {
+        apiResponse(405, 'Method not allowed. Use GET or POST.');
+    }
+
+    $settingsMap = getApiSettingsMap($ai_db);
+    $appLogo = (string)($settingsMap['app_logo'] ?? '');
+    $appLogoUrl = ($appLogo !== '') ? rtrim(SITE_URL, '/') . '/' . ltrim($appLogo, '/') : '';
+    $supportEmail = (string)($settingsMap['support_email'] ?? '');
+
+    apiResponse(200, 'About app data retrieved successfully.', [
+        'app_name'       => (string)($settingsMap['app_name'] ?? 'OC-GST Invoice'),
+        'app_logo'       => $appLogo,
+        'app_logo_url'   => $appLogoUrl,
+        'app_version'    => (string)($settingsMap['app_version'] ?? '1.0.0'),
+        'email'          => $supportEmail,
+        'support_email'  => $supportEmail,
+        'privacy_policy' => (string)($settingsMap['privacy_policy'] ?? '')
+    ]);
+}
+
+if ($action === 'app-configuration') {
+    if ($method !== 'GET' && $method !== 'POST') {
+        apiResponse(405, 'Method not allowed. Use GET or POST.');
+    }
+
+    $input = getApiInput();
+    $settingsMap = getApiSettingsMap($ai_db);
+
+    $appName            = $settingsMap['app_name']            ?? 'OC-GST Invoice';
+    $appLogo            = $settingsMap['app_logo']            ?? '';
+    $appLogoUrl         = !empty($appLogo) ? rtrim(SITE_URL, '/') . '/' . ltrim($appLogo, '/') : '';
+    $supportEmail       = $settingsMap['support_email']       ?? '';
+    $privacyPolicy      = $settingsMap['privacy_policy']      ?? '';
     $appVersion         = $settingsMap['app_version']         ?? '1.0.0';
     $minVersion         = $settingsMap['min_version']         ?? '1.0.0';
     $isUpdateRequired   = ((int)($settingsMap['is_update_required']  ?? 0) === 1);
@@ -7131,14 +7225,20 @@ if ($action === 'app-configuration') {
     }
 
     apiResponse(200, 'App configuration retrieved successfully.', [
-        'current_version'  => $appVersion,
-        'min_version'      => $minVersion,
-        'latest_version'   => !empty($clientVersion) ? $clientVersion : null,
+        'app_name'             => $appName,
+        'app_logo'             => $appLogo,
+        'app_logo_url'         => $appLogoUrl,
+        'email'                => $supportEmail,
+        'support_email'        => $supportEmail,
+        'privacy_policy'       => $privacyPolicy,
+        'current_version'      => $appVersion,
+        'min_version'          => $minVersion,
+        'latest_version'       => !empty($clientVersion) ? $clientVersion : null,
         'is_maintenance_mode'  => $isMaintenanceMode,
         'maintenance_title'    => $maintenanceTitle,
         'maintenance_message'  => $maintenanceMessage,
         'is_update_required'   => ($isUpdateRequired || $forceUpdate),
-        'force_update'   => $forceUpdate,
+        'force_update'         => $forceUpdate,
         'app_update_url'       => $appUpdateUrl
     ]);
 }

@@ -979,38 +979,51 @@ function runMigrationQuery($sql, $successMsg, $failMsg)
             }
         }
 
-                // 5.1 tbl_settings (App Configuration, Feature Flags & App Controls)
+        // 5.1 tbl_settings (App Configuration, Feature Flags & App Controls)
         if (!tableExists('tbl_settings')) {
             $createSettingsSql = "CREATE TABLE IF NOT EXISTS `tbl_settings` (
                 `id` int(11) NOT NULL AUTO_INCREMENT PRIMARY KEY,
                 `setting_key` varchar(100) NOT NULL UNIQUE,
-                `setting_value` text DEFAULT NULL,
+                `setting_value` longtext DEFAULT NULL,
                 `created_at` timestamp NULL DEFAULT CURRENT_TIMESTAMP,
                 `updated_at` timestamp NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4";
             runMigrationQuery($createSettingsSql, "Created `tbl_settings` table successfully.", "Failed to create `tbl_settings` table");
-
-            $defaultSettings = [
-                'app_name'            => 'OC-GST Invoice',
-                'app_version'         => '1.0.0',
-                'min_version'         => '1.0.0',
-                'is_update_required'  => '0',
-                'is_maintenance_mode' => '0',
-                'maintenance_title'   => 'Under Maintenance',
-                'maintenance_message' => 'Our app is currently under maintenance. We will be back shortly.',
-                'app_update_url'      => 'https://play.google.com/store/apps/details?id=com.ocgst.invoice',
-                'support_email'       => 'info@mail.com',
-                'support_phone'       => '+91 9999999999',
-                'currency_symbol'     => '₹',
-                'currency_code'       => 'INR'
-            ];
-            foreach ($defaultSettings as $k => $v) {
-                $safeK = mysqli_real_escape_string($conn, $k);
-                $safeV = mysqli_real_escape_string($conn, $v);
-                @mysqli_query($conn, "INSERT IGNORE INTO `tbl_settings` (`setting_key`, `setting_value`) VALUES ('{$safeK}', '{$safeV}')");
-            }
         } else {
             echo '<div class="log-item log-info">ℹ `tbl_settings` table exists.</div>';
+            if (columnExists('tbl_settings', 'setting_value')) {
+                @mysqli_query($conn, "ALTER TABLE `tbl_settings` MODIFY COLUMN `setting_value` longtext DEFAULT NULL");
+            }
+        }
+
+        $defaultSettings = [
+            'app_logo'            => '',
+            'app_name'            => 'OC-GST Invoice',
+            'app_version'         => '1.0.0',
+            'min_version'         => '1.0.0',
+            'is_update_required'  => '0',
+            'is_maintenance_mode' => '0',
+            'maintenance_title'   => 'Under Maintenance',
+            'maintenance_message' => 'Our app is currently under maintenance. We will be back shortly.',
+            'app_update_url'      => 'https://play.google.com/store/apps/details?id=com.ocgst.invoice',
+            'support_email'       => 'info@mail.com',
+            'support_phone'       => '+91 9999999999',
+            'privacy_policy'      => '',
+            'currency_symbol'     => '₹',
+            'currency_code'       => 'INR'
+        ];
+        $insertedSettings = 0;
+        foreach ($defaultSettings as $k => $v) {
+            $safeK = mysqli_real_escape_string($conn, $k);
+            $safeV = mysqli_real_escape_string($conn, $v);
+            if (@mysqli_query($conn, "INSERT IGNORE INTO `tbl_settings` (`setting_key`, `setting_value`) VALUES ('{$safeK}', '{$safeV}')")) {
+                if (mysqli_affected_rows($conn) > 0) {
+                    $insertedSettings++;
+                }
+            }
+        }
+        if ($insertedSettings > 0) {
+            echo '<div class="log-item log-success">✓ Added ' . $insertedSettings . ' new default setting key(s) in `tbl_settings`.</div>';
         }
 
         // 5. Ensure upload directories exist
@@ -1018,7 +1031,8 @@ function runMigrationQuery($sql, $successMsg, $failMsg)
             __DIR__ . '/uploads/',
             __DIR__ . '/uploads/company/',
             __DIR__ . '/uploads/ledger/',
-            __DIR__ . '/uploads/ca-export/'
+            __DIR__ . '/uploads/ca-export/',
+            __DIR__ . '/uploads/settings/'
         ];
         foreach ($uploadDirs as $dir) {
             if (!is_dir($dir)) {
