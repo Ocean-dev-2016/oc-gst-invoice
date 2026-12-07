@@ -111,4 +111,11 @@ $sidebarMenu = [
             ],
         ]
     ],
+    [
+        'type' => 'item',
+        'label' => 'About App',
+        'icon' => 'ti ti-info-circle',
+        'url' => 'about-app.php',
+        'key' => 'about_app'
+    ],
 ];
