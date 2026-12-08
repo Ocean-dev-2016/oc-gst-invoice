@@ -997,21 +997,23 @@ function runMigrationQuery($sql, $successMsg, $failMsg)
         }
 
         $defaultSettings = [
-            'app_logo'            => '',
             'app_name'            => 'OC-GST Invoice',
             'app_version'         => '1.0.0',
+            'latest_version'      => '1.0.0',
             'min_version'         => '1.0.0',
             'is_update_required'  => '0',
             'is_maintenance_mode' => '0',
             'maintenance_title'   => 'Under Maintenance',
             'maintenance_message' => 'Our app is currently under maintenance. We will be back shortly.',
             'app_update_url'      => 'https://play.google.com/store/apps/details?id=com.ocgst.invoice',
-            'support_email'       => 'info@mail.com',
+            'support_email'       => 'support@mail.com',
             'support_phone'       => '+91 9999999999',
             'privacy_policy'      => '',
+            'terms_conditions'    => '',
             'currency_symbol'     => '₹',
             'currency_code'       => 'INR'
         ];
+        @mysqli_query($conn, "DELETE FROM `tbl_settings` WHERE `setting_key` = 'app_logo'");
         $insertedSettings = 0;
         foreach ($defaultSettings as $k => $v) {
             $safeK = mysqli_real_escape_string($conn, $k);
@@ -1031,8 +1033,7 @@ function runMigrationQuery($sql, $successMsg, $failMsg)
             __DIR__ . '/uploads/',
             __DIR__ . '/uploads/company/',
             __DIR__ . '/uploads/ledger/',
-            __DIR__ . '/uploads/ca-export/',
-            __DIR__ . '/uploads/settings/'
+            __DIR__ . '/uploads/ca-export/'
         ];
         foreach ($uploadDirs as $dir) {
             if (!is_dir($dir)) {

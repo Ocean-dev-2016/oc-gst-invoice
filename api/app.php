@@ -1413,41 +1413,23 @@ if ($action === 'customer-edit') {
         }
     }
 
-    $isPurchaseParty = (strcasecmp($partyStatusVal, 'Purchase') === 0);
-    if ($isPurchaseParty) {
-        $paymentHistoryRows = $ai_db->aiGetQueryObj("
-            SELECT pp.id, pp.purchase_id AS doc_id, pp.payment_date, pp.payment_mode, pp.amount,
-                   pur.purchase_no AS doc_no, pur.purchase_date AS doc_date
-            FROM tbl_purchase_payments pp
-            INNER JOIN tbl_purchase pur ON pur.id = pp.purchase_id
-            WHERE pp.company_id = {$company_id} AND pp.party_id = {$customerId}
-            ORDER BY pp.payment_date DESC, pp.id DESC
-        ");
-    } else {
-        $paymentHistoryRows = $ai_db->aiGetQueryObj("
-            SELECT ip.id, ip.invoice_id AS doc_id, ip.payment_date, ip.payment_mode, ip.amount,
-                   inv.invoice_no AS doc_no, inv.invoice_date AS doc_date
-            FROM tbl_invoice_payments ip
-            INNER JOIN tbl_invoice inv ON inv.id = ip.invoice_id
-            WHERE ip.company_id = {$company_id} AND ip.party_id = {$customerId}
-            ORDER BY ip.payment_date DESC, ip.id DESC
-        ");
-    }
+    $formatPartyPaymentRows = function ($rows, $isPurchase) {
+        $result = [];
+        if (empty($rows)) {
+            return $result;
+        }
+        $idKey            = $isPurchase ? 'purchase_id' : 'invoice_id';
+        $noKey            = $isPurchase ? 'purchase_no' : 'invoice_no';
+        $dateKey          = $isPurchase ? 'purchase_date' : 'invoice_date';
+        $dateFormattedKey = $isPurchase ? 'purchase_date_formatted' : 'invoice_date_formatted';
 
-    $paymentHistory = [];
-    if (!empty($paymentHistoryRows)) {
-        $idKey            = $isPurchaseParty ? 'purchase_id' : 'invoice_id';
-        $noKey            = $isPurchaseParty ? 'purchase_no' : 'invoice_no';
-        $dateKey          = $isPurchaseParty ? 'purchase_date' : 'invoice_date';
-        $dateFormattedKey = $isPurchaseParty ? 'purchase_date_formatted' : 'invoice_date_formatted';
-
-        foreach ($paymentHistoryRows as $paymentRow) {
+        foreach ($rows as $paymentRow) {
             $docDate = $paymentRow->doc_date ?? '';
             $payDate = $paymentRow->payment_date ?? '';
             $rawMode = $paymentRow->payment_mode ?? '';
             $payAmt  = (float)($paymentRow->amount ?? 0);
 
-            $paymentHistory[] = [
+            $result[] = [
                 'payment_id'             => (int)$paymentRow->id,
                 $idKey                   => (int)$paymentRow->doc_id,
                 $noKey                   => $paymentRow->doc_no ?? '',
@@ -1461,6 +1443,30 @@ if ($action === 'customer-edit') {
                 'amount_formatted'       => '₹' . number_format($payAmt, 2)
             ];
         }
+        return $result;
+    };
+
+    $invoicePaymentRows = $ai_db->aiGetQueryObj("
+        SELECT ip.id, ip.invoice_id AS doc_id, ip.payment_date, ip.payment_mode, ip.amount,
+               inv.invoice_no AS doc_no, inv.invoice_date AS doc_date
+        FROM tbl_invoice_payments ip
+        INNER JOIN tbl_invoice inv ON inv.id = ip.invoice_id
+        WHERE ip.company_id = {$company_id} AND ip.party_id = {$customerId}
+        ORDER BY ip.payment_date DESC, ip.id DESC
+    ");
+    $paymentHistory = $formatPartyPaymentRows($invoicePaymentRows, false);
+
+    $purchasePaymentHistory = [];
+    if (strcasecmp($partyStatusVal, 'Purchase') === 0) {
+        $purchasePaymentRows = $ai_db->aiGetQueryObj("
+            SELECT pp.id, pp.purchase_id AS doc_id, pp.payment_date, pp.payment_mode, pp.amount,
+                   pur.purchase_no AS doc_no, pur.purchase_date AS doc_date
+            FROM tbl_purchase_payments pp
+            INNER JOIN tbl_purchase pur ON pur.id = pp.purchase_id
+            WHERE pp.company_id = {$company_id} AND pp.party_id = {$customerId}
+            ORDER BY pp.payment_date DESC, pp.id DESC
+        ");
+        $purchasePaymentHistory = $formatPartyPaymentRows($purchasePaymentRows, true);
     }
 
     $sameAsBilling = (!empty($cust->address) && $cust->address === $cust->shipping_address)
@@ -1520,9 +1526,10 @@ if ($action === 'customer-edit') {
         'shipping_city_id'    => (int)($cust->shipping_city_id ?? 0),
         'shipping_city_name'  => $cust->shipping_city_name ?? '',
         'shipping_pincode'    => $cust->shipping_pincode ?? '',
-        'invoice_history'     => $invoiceHistory,
-        'purchase_history'    => $purchaseHistory,
-        'payment_history'     => $paymentHistory,
+        'invoice_history'          => $invoiceHistory,
+        'purchase_history'         => $purchaseHistory,
+        'payment_history'          => $paymentHistory,
+        'purchase_payment_history' => $purchasePaymentHistory,
         'created_at'          => $cust->created_at ?? ''
     ]);
 }
@@ -7173,72 +7180,32 @@ function getApiSettingsMap($ai_db)
     return $settingsMap;
 }
 
-if ($action === 'about-app') {
-    if ($method !== 'GET' && $method !== 'POST') {
-        apiResponse(405, 'Method not allowed. Use GET or POST.');
-    }
-
-    $settingsMap = getApiSettingsMap($ai_db);
-    $appLogo = (string)($settingsMap['app_logo'] ?? '');
-    $appLogoUrl = ($appLogo !== '') ? rtrim(SITE_URL, '/') . '/' . ltrim($appLogo, '/') : '';
-    $supportEmail = (string)($settingsMap['support_email'] ?? '');
-
-    apiResponse(200, 'About app data retrieved successfully.', [
-        'app_name'       => (string)($settingsMap['app_name'] ?? 'OC-GST Invoice'),
-        'app_logo'       => $appLogo,
-        'app_logo_url'   => $appLogoUrl,
-        'app_version'    => (string)($settingsMap['app_version'] ?? '1.0.0'),
-        'email'          => $supportEmail,
-        'support_email'  => $supportEmail,
-        'privacy_policy' => (string)($settingsMap['privacy_policy'] ?? '')
-    ]);
-}
-
 if ($action === 'app-configuration') {
     if ($method !== 'GET' && $method !== 'POST') {
         apiResponse(405, 'Method not allowed. Use GET or POST.');
     }
 
-    $input = getApiInput();
     $settingsMap = getApiSettingsMap($ai_db);
 
-    $appName            = $settingsMap['app_name']            ?? 'OC-GST Invoice';
-    $appLogo            = $settingsMap['app_logo']            ?? '';
-    $appLogoUrl         = !empty($appLogo) ? rtrim(SITE_URL, '/') . '/' . ltrim($appLogo, '/') : '';
-    $supportEmail       = $settingsMap['support_email']       ?? '';
-    $privacyPolicy      = $settingsMap['privacy_policy']      ?? '';
-    $appVersion         = $settingsMap['app_version']         ?? '1.0.0';
-    $minVersion         = $settingsMap['min_version']         ?? '1.0.0';
-    $isUpdateRequired   = ((int)($settingsMap['is_update_required']  ?? 0) === 1);
+    $appName            = (string)($settingsMap['app_name']            ?? 'OC-GST Invoice');
+    $supportEmail       = (string)($settingsMap['support_email']       ?? 'support@mail.com');
+    $privacyPolicy      = (string)($settingsMap['privacy_policy']      ?? '');
+    $termsConditions    = (string)($settingsMap['terms_conditions']    ?? '');
+    $latestVersion      = (string)($settingsMap['latest_version']      ?? ($settingsMap['app_version'] ?? '1.0.0'));
     $isMaintenanceMode  = ((int)($settingsMap['is_maintenance_mode'] ?? 0) === 1);
-    $maintenanceTitle   = $settingsMap['maintenance_title']   ?? 'Under Maintenance';
-    $maintenanceMessage = $settingsMap['maintenance_message'] ?? 'Our app is currently under maintenance. We will be back shortly.';
-    $appUpdateUrl       = $settingsMap['app_update_url']      ?? 'https://play.google.com/store/apps/details?id=com.ocgst.invoice';
-
-    // Client version check if provided by client app
-    $clientVersion = trim((string)($input['app_version'] ?? ($_GET['app_version'] ?? ($_SERVER['HTTP_APP_VERSION'] ?? ''))));
-    $forceUpdate = false;
-    if (!empty($clientVersion)) {
-        if (version_compare($clientVersion, $minVersion, '<')) {
-            $forceUpdate = true;
-        }
-    }
+    $maintenanceTitle   = (string)($settingsMap['maintenance_title']   ?? 'Under Maintenance');
+    $maintenanceMessage = (string)($settingsMap['maintenance_message'] ?? 'Our app is currently under maintenance. We will be back shortly.');
+    $appUpdateUrl       = (string)($settingsMap['app_update_url']      ?? 'https://play.google.com/store/apps/details?id=com.ocgst.invoice');
 
     apiResponse(200, 'App configuration retrieved successfully.', [
         'app_name'             => $appName,
-        'app_logo'             => $appLogo,
-        'app_logo_url'         => $appLogoUrl,
-        'email'                => $supportEmail,
         'support_email'        => $supportEmail,
         'privacy_policy'       => $privacyPolicy,
-        'current_version'      => $appVersion,
-        'min_version'          => $minVersion,
-        'latest_version'       => !empty($clientVersion) ? $clientVersion : null,
+        'terms & conditions'   => $termsConditions,
+        'latest_version'       => $latestVersion,
         'is_maintenance_mode'  => $isMaintenanceMode,
         'maintenance_title'    => $maintenanceTitle,
         'maintenance_message'  => $maintenanceMessage,
-        'is_update_required'   => ($isUpdateRequired || $forceUpdate),
-        'force_update'         => $forceUpdate,
         'app_update_url'       => $appUpdateUrl
     ]);
 }
