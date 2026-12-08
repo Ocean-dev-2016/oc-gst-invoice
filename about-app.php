@@ -9,7 +9,7 @@ if (isset($_GET['msg']) && $_GET['msg'] == '2') {
     $success_msg = 'About App settings updated successfully!';
 }
 
-// Ensure tbl_settings and required About App keys exist
+// Ensure tbl_settings and required About App / App Configuration keys exist
 $ai_conn->query("CREATE TABLE IF NOT EXISTS `tbl_settings` (
     `id` int(11) NOT NULL AUTO_INCREMENT PRIMARY KEY,
     `setting_key` varchar(100) NOT NULL UNIQUE,
@@ -19,12 +19,18 @@ $ai_conn->query("CREATE TABLE IF NOT EXISTS `tbl_settings` (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
 
 $aboutDefaultKeys = [
-    'app_logo'       => '',
-    'app_name'       => 'OC-GST Invoice',
-    'app_version'    => '1.0.0',
-    'support_email'  => 'info@mail.com',
-    'privacy_policy' => ''
+    'app_name'            => 'OC-GST Invoice',
+    'support_email'       => 'support@mail.com',
+    'privacy_policy'      => '',
+    'terms_conditions'    => '',
+    'latest_version'      => '1.0.0',
+    'is_maintenance_mode' => '0',
+    'maintenance_title'   => 'Under Maintenance',
+    'maintenance_message' => 'Our app is currently under maintenance. We will be back shortly.',
+    'app_update_url'      => 'https://play.google.com/store/apps/details?id=com.ocgst.invoice'
 ];
+
+$ai_conn->query("DELETE FROM `tbl_settings` WHERE `setting_key` = 'app_logo'");
 
 $insStmt = $ai_conn->prepare("INSERT IGNORE INTO `tbl_settings` (`setting_key`, `setting_value`) VALUES (?, ?)");
 if ($insStmt) {
@@ -37,10 +43,18 @@ if ($insStmt) {
 
 // Fetch existing settings from tbl_settings
 $settingsMap = $aboutDefaultKeys;
-$settingRows = $ai_db->aiGetQueryObj("SELECT setting_key, setting_value FROM tbl_settings WHERE setting_key IN ('app_logo','app_name','app_version','support_email','privacy_policy')");
+$settingRows = $ai_db->aiGetQueryObj("SELECT setting_key, setting_value FROM tbl_settings WHERE setting_key IN ('app_name','support_email','privacy_policy','terms_conditions','latest_version','app_version','is_maintenance_mode','maintenance_title','maintenance_message','app_update_url')");
 if (!empty($settingRows)) {
+    $rawDbMap = [];
     foreach ($settingRows as $row) {
-        $settingsMap[$row->setting_key] = $row->setting_value ?? '';
+        $rawDbMap[$row->setting_key] = $row->setting_value ?? '';
+    }
+    foreach ($aboutDefaultKeys as $k => $defVal) {
+        if ($k === 'latest_version') {
+            $settingsMap[$k] = ($rawDbMap['latest_version'] ?? '') !== '' ? $rawDbMap['latest_version'] : (($rawDbMap['app_version'] ?? '') !== '' ? $rawDbMap['app_version'] : $defVal);
+        } elseif (array_key_exists($k, $rawDbMap)) {
+            $settingsMap[$k] = $rawDbMap[$k];
+        }
     }
 }
 
@@ -54,70 +68,38 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['btn_submit'])) {
     if (!$canEditAbout) {
         $err_msg = 'You do not have permission to update About App settings.';
     } else {
-        $appName       = trim((string)($_POST['app_name'] ?? ''));
-        $appVersion    = trim((string)($_POST['app_version'] ?? ''));
-        $supportEmail  = trim((string)($_POST['support_email'] ?? ''));
-        $privacyPolicy = trim((string)($_POST['privacy_policy'] ?? ''));
-        $removeLogo    = (($_POST['remove_logo'] ?? '0') === '1');
-        $newLogoPath   = (string)($settingsMap['app_logo'] ?? '');
+        $appName            = trim((string)($_POST['app_name'] ?? ''));
+        $supportEmail       = trim((string)($_POST['support_email'] ?? ''));
+        $privacyPolicy      = trim((string)($_POST['privacy_policy'] ?? ''));
+        $termsConditions    = trim((string)($_POST['terms_conditions'] ?? ''));
+        $latestVersion      = trim((string)($_POST['latest_version'] ?? ''));
+        $isMaintenanceMode  = (($_POST['is_maintenance_mode'] ?? '0') === '1') ? '1' : '0';
+        $maintenanceTitle   = trim((string)($_POST['maintenance_title'] ?? ''));
+        $maintenanceMessage = trim((string)($_POST['maintenance_message'] ?? ''));
+        $appUpdateUrl       = trim((string)($_POST['app_update_url'] ?? ''));
 
         if ($appName === '') {
             $err_msg = 'App Name is required!';
-        } elseif ($appVersion === '') {
-            $err_msg = 'App Version is required!';
+        } elseif ($latestVersion === '') {
+            $err_msg = 'Latest Version is required!';
         } elseif ($supportEmail !== '' && !filter_var($supportEmail, FILTER_VALIDATE_EMAIL)) {
-            $err_msg = 'Please enter a valid Email Address!';
-        }
-
-        if ($err_msg === '') {
-            $uploadRelDir = 'uploads/settings/';
-            $uploadAbsDir = __DIR__ . '/' . $uploadRelDir;
-
-            if ($removeLogo && $newLogoPath !== '') {
-                $oldAbs = __DIR__ . '/' . ltrim($newLogoPath, '/');
-                if (is_file($oldAbs)) {
-                    @unlink($oldAbs);
-                }
-                $newLogoPath = '';
-            }
-
-            if (isset($_FILES['app_logo']) && $_FILES['app_logo']['error'] !== UPLOAD_ERR_NO_FILE) {
-                if ($_FILES['app_logo']['error'] !== UPLOAD_ERR_OK) {
-                    $err_msg = 'Failed to upload App Logo. Please try again.';
-                } else {
-                    $ext = strtolower(pathinfo($_FILES['app_logo']['name'], PATHINFO_EXTENSION));
-                    $allowedExt = ['jpg', 'jpeg', 'png', 'webp', 'svg'];
-                    if (!in_array($ext, $allowedExt, true)) {
-                        $err_msg = 'Invalid App Logo format! Allowed: JPG, JPEG, PNG, WEBP, SVG.';
-                    } else {
-                        if (!is_dir($uploadAbsDir)) {
-                            @mkdir($uploadAbsDir, 0777, true);
-                        }
-                        $fileName = 'app_logo_' . time() . '_' . rand(100, 999) . '.' . $ext;
-                        $destPath = $uploadAbsDir . $fileName;
-                        if (move_uploaded_file($_FILES['app_logo']['tmp_name'], $destPath)) {
-                            if ($newLogoPath !== '') {
-                                $oldAbs = __DIR__ . '/' . ltrim($newLogoPath, '/');
-                                if (is_file($oldAbs)) {
-                                    @unlink($oldAbs);
-                                }
-                            }
-                            $newLogoPath = $uploadRelDir . $fileName;
-                        } else {
-                            $err_msg = 'Unable to save uploaded App Logo file.';
-                        }
-                    }
-                }
-            }
+            $err_msg = 'Please enter a valid Support Email Address!';
+        } elseif ($appUpdateUrl !== '' && !filter_var($appUpdateUrl, FILTER_VALIDATE_URL)) {
+            $err_msg = 'Please enter a valid App Update URL!';
         }
 
         if ($err_msg === '') {
             $valuesToSave = [
-                'app_logo'       => $newLogoPath,
-                'app_name'       => $appName,
-                'app_version'    => $appVersion,
-                'support_email'  => $supportEmail,
-                'privacy_policy' => $privacyPolicy
+                'app_name'            => $appName,
+                'support_email'       => $supportEmail,
+                'privacy_policy'      => $privacyPolicy,
+                'terms_conditions'    => $termsConditions,
+                'latest_version'      => $latestVersion,
+                'app_version'         => $latestVersion,
+                'is_maintenance_mode' => $isMaintenanceMode,
+                'maintenance_title'   => $maintenanceTitle,
+                'maintenance_message' => $maintenanceMessage,
+                'app_update_url'      => $appUpdateUrl
             ];
 
             $updStmt = $ai_conn->prepare("INSERT INTO `tbl_settings` (`setting_key`, `setting_value`) VALUES (?, ?) ON DUPLICATE KEY UPDATE `setting_value` = VALUES(`setting_value`), `updated_at` = NOW()");
@@ -135,16 +117,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['btn_submit'])) {
         }
 
         // Preserve posted values on validation error
-        $settingsMap['app_name']       = $appName;
-        $settingsMap['app_version']    = $appVersion;
-        $settingsMap['support_email']  = $supportEmail;
-        $settingsMap['privacy_policy'] = $privacyPolicy;
-        $settingsMap['app_logo']       = $newLogoPath;
+        $settingsMap['app_name']            = $appName;
+        $settingsMap['support_email']       = $supportEmail;
+        $settingsMap['privacy_policy']      = $privacyPolicy;
+        $settingsMap['terms_conditions']    = $termsConditions;
+        $settingsMap['latest_version']      = $latestVersion;
+        $settingsMap['is_maintenance_mode'] = $isMaintenanceMode;
+        $settingsMap['maintenance_title']   = $maintenanceTitle;
+        $settingsMap['maintenance_message'] = $maintenanceMessage;
+        $settingsMap['app_update_url']      = $appUpdateUrl;
     }
 }
-
-$currentLogo     = (string)($settingsMap['app_logo'] ?? '');
-$currentLogoUrl  = $currentLogo !== '' ? rtrim(SITE_URL, '/') . '/' . ltrim($currentLogo, '/') : '';
 ?>
 
 <body>
@@ -166,12 +149,11 @@ $currentLogoUrl  = $currentLogo !== '' ? rtrim(SITE_URL, '/') . '/' . ltrim($cur
                                 <div class="card mb-4">
                                     <div class="card-header border-bottom d-flex justify-content-between align-items-center py-3">
                                         <h5 class="mb-0 fw-bold">
-                                            <i class="ti ti-info-circle me-2 text-primary"></i>About App Settings
+                                            <i class="ti ti-info-circle me-2 text-primary"></i>About App &amp; Configuration Settings
                                         </h5>
                                     </div>
 
-                                    <form class="card-body pt-4" id="aboutAppForm" method="post" action="about-app.php" enctype="multipart/form-data">
-                                        <input type="hidden" name="remove_logo" id="remove_logo" value="0">
+                                    <form class="card-body pt-4" id="aboutAppForm" method="post" action="about-app.php">
 
                                         <div class="row g-3">
                                             <!-- App Name -->
@@ -188,30 +170,30 @@ $currentLogoUrl  = $currentLogo !== '' ? rtrim(SITE_URL, '/') . '/' . ltrim($cur
                                                     required>
                                             </div>
 
-                                            <!-- App Version -->
+                                            <!-- Latest Version -->
                                             <div class="col-md-4">
-                                                <label class="form-label fw-semibold" for="app_version">
-                                                    App Version <span class="text-danger">*</span>
+                                                <label class="form-label fw-semibold" for="latest_version">
+                                                    Latest Version <span class="text-danger">*</span>
                                                 </label>
                                                 <input type="text"
-                                                    name="app_version"
-                                                    id="app_version"
+                                                    name="latest_version"
+                                                    id="latest_version"
                                                     class="form-control"
                                                     placeholder="e.g. 1.0.0"
-                                                    value="<?= htmlspecialchars($settingsMap['app_version'] ?? '') ?>"
+                                                    value="<?= htmlspecialchars($settingsMap['latest_version'] ?? '') ?>"
                                                     required>
                                             </div>
 
-                                            <!-- Email -->
+                                            <!-- Support Email -->
                                             <div class="col-md-4">
                                                 <label class="form-label fw-semibold" for="support_email">
-                                                    Email Address
+                                                    Support Email
                                                 </label>
                                                 <input type="email"
                                                     name="support_email"
                                                     id="support_email"
                                                     class="form-control"
-                                                    placeholder="e.g. info@mail.com"
+                                                    placeholder="e.g. support@mail.com"
                                                     value="<?= htmlspecialchars($settingsMap['support_email'] ?? '') ?>">
                                             </div>
 
@@ -224,40 +206,70 @@ $currentLogoUrl  = $currentLogo !== '' ? rtrim(SITE_URL, '/') . '/' . ltrim($cur
                                                     name="privacy_policy"
                                                     id="privacy_policy"
                                                     class="form-control"
-                                                    placeholder="Enter privacy policy URL or text..."
+                                                    placeholder="e.g. https://oc-gst.oceanhub.co.in/"
                                                     value="<?= htmlspecialchars($settingsMap['privacy_policy'] ?? '') ?>">
                                             </div>
 
-                                            <!-- App Logo -->
+                                            <!-- Terms & Conditions -->
                                             <div class="col-md-6 mt-3">
-                                                <label class="form-label fw-semibold" for="appLogoInput">
-                                                    <i class="ti ti-photo me-1 text-primary"></i> App Logo
+                                                <label class="form-label fw-semibold" for="terms_conditions">
+                                                    <i class="ti ti-file-text me-1 text-primary"></i> Terms &amp; Conditions
                                                 </label>
-                                                <input type="file"
-                                                    name="app_logo"
-                                                    id="appLogoInput"
+                                                <input type="text"
+                                                    name="terms_conditions"
+                                                    id="terms_conditions"
                                                     class="form-control"
-                                                    accept="image/png,image/jpeg,image/jpg,image/webp,image/svg+xml">
-                                                <small class="text-muted d-block mt-1">Allowed: PNG, JPG, JPEG, WEBP, SVG.</small>
+                                                    placeholder="e.g. https://oc-gst.oceanhub.co.in/"
+                                                    value="<?= htmlspecialchars($settingsMap['terms_conditions'] ?? '') ?>">
+                                            </div>
 
-                                                <div class="mt-2 p-3 bg-light border rounded text-center position-relative" style="min-height: 120px; display: flex; flex-direction: column; align-items: center; justify-content: center;">
-                                                    <button type="button"
-                                                        id="btnRemoveLogo"
-                                                        class="btn btn-sm btn-label-danger position-absolute"
-                                                        style="top: 8px; right: 8px; <?= ($currentLogoUrl === '') ? 'display:none;' : '' ?>"
-                                                        title="Remove Logo">
-                                                        <i class="ti ti-trash ti-xs me-1"></i> Remove
-                                                    </button>
-                                                    <span class="text-muted small mb-2" id="appLogoPreviewTitle" style="<?= ($currentLogoUrl === '') ? 'display:none;' : '' ?>">Current App Logo:</span>
-                                                    <img id="appLogoPreview"
-                                                        src="<?= htmlspecialchars($currentLogoUrl) ?>"
-                                                        alt="App Logo Preview"
-                                                        style="max-height: 80px; max-width: 220px; object-fit: contain; <?= ($currentLogoUrl === '') ? 'display:none;' : '' ?>">
-                                                    <div id="appLogoPlaceholder" class="text-muted" style="<?= ($currentLogoUrl !== '') ? 'display:none;' : '' ?>">
-                                                        <i class="ti ti-photo-off fs-2 d-block text-secondary"></i>
-                                                        <span class="small">No App Logo uploaded yet</span>
-                                                    </div>
-                                                </div>
+                                            <!-- App Update URL -->
+                                            <div class="col-md-6 mt-3">
+                                                <label class="form-label fw-semibold" for="app_update_url">
+                                                    <i class="ti ti-brand-google-play me-1 text-primary"></i> App Update URL
+                                                </label>
+                                                <input type="text"
+                                                    name="app_update_url"
+                                                    id="app_update_url"
+                                                    class="form-control"
+                                                    placeholder="e.g. https://play.google.com/store/apps/details?id=com.ocgst.invoice"
+                                                    value="<?= htmlspecialchars($settingsMap['app_update_url'] ?? '') ?>">
+                                            </div>
+
+                                            <!-- Is Maintenance Mode -->
+                                            <div class="col-md-3 mt-3">
+                                                <label class="form-label fw-semibold" for="is_maintenance_mode">
+                                                    <i class="ti ti-tool me-1 text-primary"></i> Maintenance Mode
+                                                </label>
+                                                <select name="is_maintenance_mode" id="is_maintenance_mode" class="form-select">
+                                                    <option value="0" <?= ((int)($settingsMap['is_maintenance_mode'] ?? 0) !== 1) ? 'selected' : '' ?>>No (False)</option>
+                                                    <option value="1" <?= ((int)($settingsMap['is_maintenance_mode'] ?? 0) === 1) ? 'selected' : '' ?>>Yes (True)</option>
+                                                </select>
+                                            </div>
+
+                                            <!-- Maintenance Title -->
+                                            <div class="col-md-3 mt-3">
+                                                <label class="form-label fw-semibold" for="maintenance_title">
+                                                    Maintenance Title
+                                                </label>
+                                                <input type="text"
+                                                    name="maintenance_title"
+                                                    id="maintenance_title"
+                                                    class="form-control"
+                                                    placeholder="e.g. Under Maintenance"
+                                                    value="<?= htmlspecialchars($settingsMap['maintenance_title'] ?? '') ?>">
+                                            </div>
+
+                                            <!-- Maintenance Message -->
+                                            <div class="col-12 mt-3">
+                                                <label class="form-label fw-semibold" for="maintenance_message">
+                                                    Maintenance Message
+                                                </label>
+                                                <textarea name="maintenance_message"
+                                                    id="maintenance_message"
+                                                    class="form-control"
+                                                    rows="3"
+                                                    placeholder="e.g. Our app is currently under maintenance. We will be back shortly."><?= htmlspecialchars($settingsMap['maintenance_message'] ?? '') ?></textarea>
                                             </div>
                                         </div>
 
@@ -289,33 +301,9 @@ $currentLogoUrl  = $currentLogo !== '' ? rtrim(SITE_URL, '/') . '/' . ltrim($cur
 
     <script>
         $(document).ready(function() {
-            $('#appLogoInput').on('change', function(e) {
-                var file = e.target.files[0];
-                if (file) {
-                    $('#remove_logo').val('0');
-                    var reader = new FileReader();
-                    reader.onload = function(evt) {
-                        $('#appLogoPreview').attr('src', evt.target.result).show();
-                        $('#appLogoPreviewTitle').text('Selected App Logo Preview:').show();
-                        $('#appLogoPlaceholder').hide();
-                        $('#btnRemoveLogo').show();
-                    };
-                    reader.readAsDataURL(file);
-                }
-            });
-
-            $('#btnRemoveLogo').on('click', function() {
-                $('#appLogoInput').val('');
-                $('#remove_logo').val('1');
-                $('#appLogoPreview').attr('src', '').hide();
-                $('#appLogoPreviewTitle').hide();
-                $('#appLogoPlaceholder').show();
-                $(this).hide();
-            });
-
             $('#aboutAppForm').on('submit', function(e) {
                 var appName = $.trim($('#app_name').val());
-                var appVersion = $.trim($('#app_version').val());
+                var latestVersion = $.trim($('#latest_version').val());
                 var email = $.trim($('#support_email').val());
 
                 if (appName === '') {
@@ -324,15 +312,15 @@ $currentLogoUrl  = $currentLogo !== '' ? rtrim(SITE_URL, '/') . '/' . ltrim($cur
                     $('#app_name').focus();
                     return false;
                 }
-                if (appVersion === '') {
+                if (latestVersion === '') {
                     e.preventDefault();
-                    Swal.fire({ icon: 'error', title: 'Validation Error!', text: 'App Version is required!', toast: true, position: 'top-end', showConfirmButton: false, timer: 3500 });
-                    $('#app_version').focus();
+                    Swal.fire({ icon: 'error', title: 'Validation Error!', text: 'Latest Version is required!', toast: true, position: 'top-end', showConfirmButton: false, timer: 3500 });
+                    $('#latest_version').focus();
                     return false;
                 }
                 if (email !== '' && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
                     e.preventDefault();
-                    Swal.fire({ icon: 'error', title: 'Validation Error!', text: 'Please enter a valid Email Address!', toast: true, position: 'top-end', showConfirmButton: false, timer: 3500 });
+                    Swal.fire({ icon: 'error', title: 'Validation Error!', text: 'Please enter a valid Support Email Address!', toast: true, position: 'top-end', showConfirmButton: false, timer: 3500 });
                     $('#support_email').focus();
                     return false;
                 }
