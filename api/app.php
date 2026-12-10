@@ -445,24 +445,41 @@ if ($action === 'login') {
         $input = $_POST;
     }
 
-    $login = trim($input['username'] ?? ($input['login'] ?? ($input['email'] ?? ($input['mobile_no'] ?? ''))));
+    $login = '';
+    foreach ([$input['username'] ?? null, $input['login'] ?? null, $input['email'] ?? null, $input['mobile_no'] ?? null, $input['mobile'] ?? null] as $cand) {
+        $val = trim((string)$cand);
+        if ($val !== '') {
+            $login = $val;
+            break;
+        }
+    }
     $password = $input['password'] ?? '';
 
     if ($login === '' || $password === '') {
-        apiResponse(400, 'Username/Email and password are required.');
+        apiResponse(400, 'Username/Mobile No/Email and password are required.');
     }
 
     $loginUname = mysqli_real_escape_string($ai_conn, $login);
     $loginPassword = md5($password);
 
+    $mobileMatchCond = "mobile_no='" . $loginUname . "'";
+    $digitsOnly = preg_replace('/\D+/', '', $login);
+    if (strlen($digitsOnly) >= 10 && preg_match('/^[0-9+\s()-]+$/', $login)) {
+        $last10 = mysqli_real_escape_string($ai_conn, substr($digitsOnly, -10));
+        if ($last10 !== $loginUname) {
+            $mobileMatchCond = "(mobile_no='" . $loginUname . "' OR mobile_no='" . $last10 . "')";
+        }
+    }
+
     // ===== Company Login Query (username OR email OR mobile_no) =====
     $qry = "SELECT * FROM tbl_company 
             WHERE username='" . $loginUname . "' 
-               OR email='" . $loginUname . "'";
+               OR email='" . $loginUname . "' 
+               OR {$mobileMatchCond}";
     $row = $ai_db->aiGetQuery($qry);
 
     if (empty($row) || !is_array($row) || count($row) === 0) {
-        apiResponse(401, 'Wrong Username/Email');
+        apiResponse(401, 'Wrong Username/Mobile No/Email');
     }
 
     $company = null;
@@ -567,6 +584,293 @@ if ($action === 'change-password') {
     } else {
         apiResponse(500, 'Failed to update password. ' . mysqli_error($ai_conn));
     }
+}
+
+/**
+ * Ensure `otp` and `otp_expires_at` columns exist in `tbl_company`.
+ */
+function ensureCompanyOtpColumns($ai_db, $ai_conn)
+{
+    $otpColCheck = $ai_db->aiGetQueryObj("SHOW COLUMNS FROM tbl_company LIKE 'otp'");
+    if (empty($otpColCheck)) {
+        @mysqli_query($ai_conn, "ALTER TABLE `tbl_company` ADD COLUMN `otp` VARCHAR(10) NULL DEFAULT NULL AFTER `token_expires_at`");
+    }
+    $otpExpColCheck = $ai_db->aiGetQueryObj("SHOW COLUMNS FROM tbl_company LIKE 'otp_expires_at'");
+    if (empty($otpExpColCheck)) {
+        @mysqli_query($ai_conn, "ALTER TABLE `tbl_company` ADD COLUMN `otp_expires_at` DATETIME NULL DEFAULT NULL AFTER `otp`");
+    }
+}
+
+if ($action === 'forgot-password') {
+    if ($method !== 'POST') {
+        apiResponse(405, 'Only POST method is allowed.');
+    }
+
+    $input = getApiInput();
+    $email = trim((string)($input['email'] ?? ($input['email_address'] ?? ($_GET['email'] ?? ''))));
+
+    if ($email === '') {
+        apiResponse(400, 'Email address is required.');
+    }
+    if (!filter_var($email, FILTER_VALIDATE_EMAIL)) {
+        apiResponse(400, 'Please enter a valid Email Address.');
+    }
+
+    ensureCompanyOtpColumns($ai_db, $ai_conn);
+
+    $safeEmailLower = mysqli_real_escape_string($ai_conn, strtolower($email));
+    $compRows = $ai_db->aiGetQueryObj("SELECT id, company_name, email, status FROM tbl_company WHERE LOWER(email) = '{$safeEmailLower}' LIMIT 1");
+
+    if (empty($compRows)) {
+        apiResponse(404, 'No company account found with this email address.');
+    }
+
+    $comp = $compRows[0];
+    if (isset($comp->status) && $comp->status !== 'active') {
+        apiResponse(403, 'Your company account is not active. Please contact administrator.');
+    }
+
+    $companyId   = (int)$comp->id;
+    $companyName = (string)($comp->company_name ?? '');
+    $targetEmail = (string)($comp->email ?? $email);
+
+    // Generate 6-digit OTP and store in tbl_company (valid for 1 minute)
+    $otp = (string)random_int(100000, 999999);
+    $otpExpiresAt = date('Y-m-d H:i:s', strtotime('+1 minute'));
+
+    $updOtp = mysqli_query(
+        $ai_conn,
+        "UPDATE tbl_company SET otp = '{$otp}', otp_expires_at = '{$otpExpiresAt}', modified_at = NOW() WHERE id = {$companyId}"
+    );
+    if (!$updOtp) {
+        apiResponse(500, 'Failed to store OTP: ' . mysqli_error($ai_conn));
+    }
+
+    // Send OTP email via PHPMailer using configured SMTP credentials
+    $smtpConfig = [
+        'host'       => 'smtpout.secureserver.net',
+        'port'       => 587,
+        'username'   => 'info@oceaninfotech.co.in',
+        'password'   => 'Ocean@15892',
+        'encryption' => 'tls',
+        'from_email' => 'info@oceaninfotech.co.in',
+        'from_name'  => 'Ocean Infotech',
+        'reply_to'   => 'info@oceaninfotech.co.in',
+    ];
+
+    $settingsMap = function_exists('getApiSettingsMap') ? getApiSettingsMap($ai_db) : [];
+    $appName = trim((string)($settingsMap['app_name'] ?? 'OC-GST Invoice'));
+
+    $subject = $appName . ' - Password Reset OTP';
+    $safeCompanyHtml = htmlspecialchars($companyName !== '' ? $companyName : 'User', ENT_QUOTES, 'UTF-8');
+    $safeAppHtml     = htmlspecialchars($appName, ENT_QUOTES, 'UTF-8');
+    $bodyHtml = "
+        <div style='font-family: Arial, sans-serif; max-width: 520px; margin: 0 auto; border: 1px solid #e2e8f0; border-radius: 8px; padding: 24px; color: #1e293b;'>
+            <h2 style='margin-top: 0; color: #2563eb;'>{$safeAppHtml} - Password Reset OTP</h2>
+            <p>Hello <strong>{$safeCompanyHtml}</strong>,</p>
+            <p>We received a request to reset your account password. Use the 6-digit OTP below to proceed:</p>
+            <div style='background: #f1f5f9; border-radius: 6px; padding: 16px; text-align: center; margin: 20px 0;'>
+                <span style='font-size: 28px; font-weight: bold; letter-spacing: 6px; color: #0f172a;'>{$otp}</span>
+            </div>
+            <p style='font-size: 13px; color: #475569;'>This OTP is valid for 1 minute (until {$otpExpiresAt}). If you did not request a password reset, please ignore this email.</p>
+        </div>
+    ";
+
+    $emailSent = false;
+    $mailError = '';
+    try {
+        if (!class_exists('SMTP') && file_exists(__DIR__ . '/../root/include/class.smtp.php')) {
+            require_once __DIR__ . '/../root/include/class.smtp.php';
+        }
+        if (class_exists('PHPMailer')) {
+            $mail = new PHPMailer(true);
+            $mail->CharSet = 'UTF-8';
+            $mail->isSMTP();
+            $mail->Host       = $smtpConfig['host'];
+            $mail->SMTPAuth   = true;
+            $mail->Username   = $smtpConfig['username'];
+            $mail->Password   = $smtpConfig['password'];
+            $mail->SMTPSecure = $smtpConfig['encryption'];
+            $mail->Port       = (int)$smtpConfig['port'];
+            $mail->Timeout    = 20;
+            $mail->setFrom($smtpConfig['from_email'], $smtpConfig['from_name']);
+            $mail->addReplyTo($smtpConfig['reply_to'], $smtpConfig['from_name']);
+            $mail->addAddress($targetEmail, $companyName);
+            $mail->isHTML(true);
+            $mail->Subject = $subject;
+            $mail->Body    = $bodyHtml;
+            $mail->AltBody = "Your {$appName} password reset OTP is: {$otp}. Valid until {$otpExpiresAt}.";
+            $emailSent = (bool)$mail->send();
+        } else {
+            $headers  = "MIME-Version: 1.0\r\n";
+            $headers .= "Content-type: text/html; charset=UTF-8\r\n";
+            $headers .= "From: {$smtpConfig['from_name']} <{$smtpConfig['from_email']}>\r\n";
+            $headers .= "Reply-To: {$smtpConfig['reply_to']}\r\n";
+            $emailSent = @mail($targetEmail, $subject, $bodyHtml, $headers);
+        }
+    } catch (\Throwable $e) {
+        $mailError = $e->getMessage();
+        $emailSent = false;
+    }
+
+    $respMsg = $emailSent
+        ? 'OTP has been sent to your registered email address.'
+        : 'OTP generated and stored successfully. (Email delivery unavailable on current server configuration.)';
+
+    $respData = [
+        'company_id'     => $companyId,
+        'company_name'   => $companyName,
+        'email'          => $targetEmail,
+        'otp_expires_at' => $otpExpiresAt,
+        'email_sent'     => $emailSent
+    ];
+    if (!$emailSent && $mailError !== '') {
+        $respData['mail_error'] = $mailError;
+    }
+
+    apiResponse(200, $respMsg, $respData);
+}
+
+if ($action === 'verify-otp') {
+    if ($method !== 'POST') {
+        apiResponse(405, 'Only POST method is allowed.');
+    }
+
+    $input = getApiInput();
+    $email = trim((string)($input['email'] ?? ($input['email_address'] ?? ($_GET['email'] ?? ''))));
+    $otpInput = trim((string)($input['otp'] ?? ($_GET['otp'] ?? '')));
+
+    if ($email === '') {
+        apiResponse(400, 'Email address is required.');
+    }
+    if (!filter_var($email, FILTER_VALIDATE_EMAIL)) {
+        apiResponse(400, 'Please enter a valid Email Address.');
+    }
+    if ($otpInput === '' || !preg_match('/^[0-9]{6}$/', $otpInput)) {
+        apiResponse(400, 'Please enter a valid 6-digit OTP.');
+    }
+
+    ensureCompanyOtpColumns($ai_db, $ai_conn);
+
+    $safeEmailLower = mysqli_real_escape_string($ai_conn, strtolower($email));
+    $compRows = $ai_db->aiGetQueryObj("SELECT id, company_name, email, status, otp, otp_expires_at FROM tbl_company WHERE LOWER(email) = '{$safeEmailLower}' LIMIT 1");
+
+    if (empty($compRows)) {
+        apiResponse(404, 'No company account found with this email address.');
+    }
+
+    $comp = $compRows[0];
+    if (isset($comp->status) && $comp->status !== 'active') {
+        apiResponse(403, 'Your company account is not active. Please contact administrator.');
+    }
+
+    $companyId   = (int)$comp->id;
+    $companyName = (string)($comp->company_name ?? '');
+    $targetEmail = (string)($comp->email ?? $email);
+    $storedOtp   = trim((string)($comp->otp ?? ''));
+    $expiresAt   = (string)($comp->otp_expires_at ?? '');
+
+    if ($storedOtp === '' || $storedOtp === 'VERIFIED') {
+        apiResponse(400, 'No active OTP found. Please request a new OTP.');
+    }
+
+    if ($expiresAt !== '' && strtotime($expiresAt) < time()) {
+        mysqli_query($ai_conn, "UPDATE tbl_company SET otp = NULL, otp_expires_at = NULL WHERE id = {$companyId}");
+        apiResponse(400, 'OTP has expired. Please request a new OTP.');
+    }
+
+    if (!hash_equals($storedOtp, $otpInput)) {
+        apiResponse(400, 'Invalid OTP. Please enter the correct 6-digit OTP.');
+    }
+
+    // Mark OTP as verified and allow 2 minutes to complete reset-password
+    $resetExpiresAt = date('Y-m-d H:i:s', strtotime('+2 minutes'));
+    mysqli_query($ai_conn, "UPDATE tbl_company SET otp = 'VERIFIED', otp_expires_at = '{$resetExpiresAt}', modified_at = NOW() WHERE id = {$companyId}");
+
+    apiResponse(200, 'OTP verified successfully.', [
+        'company_id'       => $companyId,
+        'company_name'     => $companyName,
+        'email'            => $targetEmail,
+        'verified'         => true,
+        'reset_expires_at' => $resetExpiresAt
+    ]);
+}
+
+if ($action === 'reset-password') {
+    if ($method !== 'POST') {
+        apiResponse(405, 'Only POST method is allowed.');
+    }
+
+    $input = getApiInput();
+    $email           = trim((string)($input['email'] ?? ($input['email_address'] ?? ($_GET['email'] ?? ''))));
+    $newPassword     = (string)($input['new_password'] ?? '');
+    $confirmPassword = (string)($input['confirm_password'] ?? ($input['new_password_confirmation'] ?? ''));
+
+    if ($email === '') {
+        apiResponse(400, 'Email address is required.');
+    }
+    if (!filter_var($email, FILTER_VALIDATE_EMAIL)) {
+        apiResponse(400, 'Please enter a valid Email Address.');
+    }
+    if ($newPassword === '') {
+        apiResponse(400, 'New password is required.');
+    }
+    if ($confirmPassword === '') {
+        apiResponse(400, 'Confirm password is required.');
+    }
+
+    $passErr = validatePasswordPolicy($newPassword);
+    if (!empty($passErr)) {
+        apiResponse(400, $passErr);
+    }
+
+    if ($newPassword !== $confirmPassword) {
+        apiResponse(400, 'New password and confirm password do not match.');
+    }
+
+    ensureCompanyOtpColumns($ai_db, $ai_conn);
+
+    $safeEmailLower = mysqli_real_escape_string($ai_conn, strtolower($email));
+    $compRows = $ai_db->aiGetQueryObj("SELECT id, company_name, email, password, status, otp, otp_expires_at FROM tbl_company WHERE LOWER(email) = '{$safeEmailLower}' LIMIT 1");
+
+    if (empty($compRows)) {
+        apiResponse(404, 'No company account found with this email address.');
+    }
+
+    $comp = $compRows[0];
+    if (isset($comp->status) && $comp->status !== 'active') {
+        apiResponse(403, 'Your company account is not active. Please contact administrator.');
+    }
+
+    $companyId = (int)$comp->id;
+    $storedOtpState = trim((string)($comp->otp ?? ''));
+    $resetExpiresAt = (string)($comp->otp_expires_at ?? '');
+
+    if ($storedOtpState !== 'VERIFIED') {
+        apiResponse(400, 'OTP verification is required. Please start from forgot password.');
+    }
+
+    if ($resetExpiresAt === '' || strtotime($resetExpiresAt) < time()) {
+        mysqli_query($ai_conn, "UPDATE tbl_company SET otp = NULL, otp_expires_at = NULL WHERE id = {$companyId}");
+        apiResponse(400, 'Reset password session has expired. Please start from forgot password again.');
+    }
+
+    $newHashedPassword = md5($newPassword);
+
+    if (!empty($comp->password) && $newHashedPassword === $comp->password) {
+        apiResponse(400, 'New password cannot be the same as your current password.');
+    }
+
+    $updSql = "UPDATE tbl_company SET password = '{$newHashedPassword}', otp = NULL, otp_expires_at = NULL, modified_at = NOW() WHERE id = {$companyId}";
+    if (!mysqli_query($ai_conn, $updSql)) {
+        apiResponse(500, 'Failed to update password: ' . mysqli_error($ai_conn));
+    }
+
+    apiResponse(200, 'Password reset successfully.', [
+        'company_id'   => $companyId,
+        'company_name' => (string)($comp->company_name ?? ''),
+        'email'        => (string)($comp->email ?? $email)
+    ]);
 }
 
 if ($action === 'profile') {

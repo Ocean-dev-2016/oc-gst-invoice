@@ -199,6 +199,26 @@ function runMigrationQuery($sql, $successMsg, $failMsg)
                 echo '<div class="log-item log-info">ℹ `tbl_company`.`token_expires_at` column already exists.</div>';
             }
 
+            if (!columnExists('tbl_company', 'otp')) {
+                runMigrationQuery(
+                    "ALTER TABLE `tbl_company` ADD COLUMN `otp` VARCHAR(10) NULL DEFAULT NULL AFTER `token_expires_at`",
+                    "Added `otp` column to `tbl_company` table successfully.",
+                    "Failed to add `otp` column to `tbl_company`"
+                );
+            } else {
+                echo '<div class="log-item log-info">ℹ `tbl_company`.`otp` column already exists.</div>';
+            }
+
+            if (!columnExists('tbl_company', 'otp_expires_at')) {
+                runMigrationQuery(
+                    "ALTER TABLE `tbl_company` ADD COLUMN `otp_expires_at` DATETIME NULL DEFAULT NULL AFTER `otp`",
+                    "Added `otp_expires_at` column to `tbl_company` table successfully.",
+                    "Failed to add `otp_expires_at` column to `tbl_company`"
+                );
+            } else {
+                echo '<div class="log-item log-info">ℹ `tbl_company`.`otp_expires_at` column already exists.</div>';
+            }
+
             if (!columnExists('tbl_company', 'api_token')) {
                 runMigrationQuery(
                     "ALTER TABLE `tbl_company` ADD COLUMN `api_token` VARCHAR(255) NULL DEFAULT NULL AFTER `password`",
